@@ -1,0 +1,13 @@
+suite,overlap,matched_tasks,matched_episodes,baseline_successes,paper4090_successes,baseline_sr_pct,paper4090_sr_pct,delta_success_pp
+libero_10,0.1,2,10,2,7,20.0,70.0,50.0
+libero_10,0.25,2,10,5,8,50.0,80.0,30.0
+libero_10,0.5,2,10,8,2,80.0,20.0,-60.0
+libero_spatial,0.1,2,10,1,1,10.0,10.0,0.0
+libero_spatial,0.25,2,10,0,5,0.0,50.0,50.0
+libero_spatial,0.5,2,10,3,5,30.0,50.0,20.0
+libero_object,0.1,2,10,6,7,60.0,70.0,10.0
+libero_object,0.25,2,10,6,9,60.0,90.0,30.0
+libero_object,0.5,2,10,6,10,60.0,100.0,40.0
+libero_goal,0.1,2,10,2,5,20.0,50.0,30.0
+libero_goal,0.25,2,10,4,10,40.0,100.0,60.0
+libero_goal,0.5,1,5,5,5,100.0,100.0,0.0

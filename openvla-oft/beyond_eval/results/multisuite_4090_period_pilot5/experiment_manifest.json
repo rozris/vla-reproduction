@@ -1,0 +1,29 @@
+{
+  "name": "RTX4090 action periods on local GPU (not RTX4090 GPU reproduction)",
+  "paper_version": "arxiv:2610.05062v2 Table 7 OpenVLA-OFT RTX4090",
+  "paper_period_ms": {
+    "0.1": 223.0,
+    "0.25": 111.5,
+    "0.5": 55.8
+  },
+  "seed": 7,
+  "trials": 5,
+  "short_max_steps": 3000,
+  "long_max_steps": 5200,
+  "sensor_latency_ms": 2.0,
+  "mode": "async",
+  "timeline": "virtual_event",
+  "observation_mode": "native_on_request",
+  "hold_between": "zero_delta",
+  "hold_stall": "zero_delta",
+  "step_budget": "env",
+  "env_horizon_policy": "extend",
+  "warmup_inferences": 1,
+  "stabilize_steps": 10,
+  "checkpoints": {
+    "libero_10": "moojink/openvla-7b-oft-finetuned-libero-10",
+    "libero_spatial": "moojink/openvla-7b-oft-finetuned-libero-spatial",
+    "libero_object": "moojink/openvla-7b-oft-finetuned-libero-object",
+    "libero_goal": "moojink/openvla-7b-oft-finetuned-libero-goal"
+  }
+}

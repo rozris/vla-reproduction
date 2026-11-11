@@ -1,0 +1,12 @@
+{
+  "suite": "libero_spatial",
+  "checkpoint": "moojink/openvla-7b-oft-finetuned-libero-spatial",
+  "RTTmax_mean_episode_max_ms": 313.60853742978355,
+  "calibration_episode_count": 100,
+  "periods_ms": {
+    "0.1": 470.4128061446753,
+    "0.25": 235.20640307233765,
+    "0.5": 117.60320153616883
+  },
+  "simulation_time_cap_s": 150.0
+}

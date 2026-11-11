@@ -1,0 +1,13 @@
+suite,task_group,overlap,period_ms,completed_tasks,episodes,successes,success_rate_pct,avg_virtual_success_sec,avg_episode_staleness_ms,stall_rate_pct,avg_host_wall_sec,note
+libero_10,Long,0.1,491.469,1,30,4,13.333,143.4125,2646.8814,0.201,71.5368,only fully audited task batches counted
+libero_10,Long,0.25,245.734,1,30,8,26.667,93.3688,1545.263,0.198,83.7105,only fully audited task batches counted
+libero_10,Long,0.5,122.867,1,30,9,30.0,57.0667,994.1972,0.171,108.543,only fully audited task batches counted
+libero_spatial,Short,0.1,470.413,1,30,12,40.0,40.1583,2504.1081,0.443,36.555,only fully audited task batches counted
+libero_spatial,Short,0.25,235.206,1,30,6,20.0,19.8667,1466.9056,0.265,53.9651,only fully audited task batches counted
+libero_spatial,Short,0.5,117.603,1,30,1,3.333,53.3,949.8112,0.211,93.5609,only fully audited task batches counted
+libero_object,Short,0.1,465.925,1,30,24,80.0,78.2896,2483.5096,0.502,24.8342,only fully audited task batches counted
+libero_object,Short,0.25,232.962,1,30,25,83.333,41.78,1450.4346,0.597,22.6354,only fully audited task batches counted
+libero_object,Short,0.5,116.481,1,30,14,46.667,25.9679,936.6211,0.333,47.9979,only fully audited task batches counted
+libero_goal,Short,0.1,463.086,1,30,0,0.0,,2477.8514,0.309,42.5771,only fully audited task batches counted
+libero_goal,Short,0.25,231.543,1,30,1,3.333,35.3,1452.0286,0.259,55.9531,only fully audited task batches counted
+libero_goal,Short,0.5,115.771,1,30,25,83.333,18.19,923.2343,0.72,22.2548,only fully audited task batches counted

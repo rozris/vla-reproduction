@@ -1,0 +1,11 @@
+{
+  "pass": true,
+  "directory": "beyond_eval/results/stage7_overlap_study/pilot_eq5/overlap_0p10",
+  "stats": {
+    "episodes": 20,
+    "inference_requests": 324,
+    "actions": 2909
+  },
+  "issues": [],
+  "scope": "Internal clock and causality invariants only; not real-hardware or source-paper equivalence"
+}

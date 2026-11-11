@@ -1,0 +1,32 @@
+{
+  "mode": "env_only_no_model_no_video_no_pacing",
+  "suite": "libero_spatial",
+  "task_id": 0,
+  "trial": 0,
+  "task": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+  "mujoco_gl": "osmesa",
+  "resolution": 256,
+  "requested_measured_steps": 80,
+  "measured_steps": 80,
+  "unmeasured_warmup_steps": 10,
+  "nominal_env_control_timestep_ms": 50.0,
+  "env_step": {
+    "mean_ms": 113.48804246249813,
+    "median_ms": 113.285934500027,
+    "p95_ms": 117.47957094995058,
+    "min_ms": 109.54802700007349,
+    "max_ms": 120.80896800000573
+  },
+  "mean_process_cpu_ms": 209.75524148750029,
+  "fraction_steps_exceed_nominal_pct": 100.0,
+  "elapsed_wall_sec": 9.079951882000046,
+  "nominal_sim_sec": 4.0,
+  "real_time_factor_unpaced": 0.44053096888426657,
+  "observation_image_keys": [
+    "agentview_image",
+    "robot0_eye_in_hand_image"
+  ],
+  "python_version": "3.10.12",
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+  "note": "env.step() includes robosuite controller, MuJoCo, camera rendering and observation creation; this is NOT pure physics integration timing"
+}

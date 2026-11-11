@@ -1,0 +1,17 @@
+{
+  "mode": "async",
+  "overlap": 0.75,
+  "control_period_ms": 50.0,
+  "rtt_max_ms": null,
+  "chunk_size": 8,
+  "suite": "libero_spatial",
+  "checkpoint": "moojink/openvla-7b-oft-finetuned-libero-spatial",
+  "task_id": null,
+  "num_tasks": 10,
+  "trials": 10,
+  "max_steps": null,
+  "stabilize_steps": 10,
+  "seed": 42,
+  "save_video": true,
+  "output_dir": "beyond_eval/results/overlap_sweep_20261026_120752/overlap_0p75"
+}

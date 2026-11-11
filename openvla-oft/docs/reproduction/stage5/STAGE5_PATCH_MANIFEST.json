@@ -1,0 +1,16 @@
+{
+  "baseline": "openvla-oft(1).zip",
+  "created_on": "2026-11-09",
+  "files": {
+    "STAGE5_REPRODUCTION_20261109.md": "d171b22d9732b6f72a4d9f2b093ca25474159988f1bb5dac538a14ac611cb45a",
+    "beyond_eval/observation_sampling.py": "eabbd3fb872dc1032ddb1693af7dab7d0c61cfdab833a6036f424d55e157429b",
+    "beyond_eval/verify_observation_equivalence.py": "0d4099e944ee70e65e4fb7084a50907c98c2e781e7558cc796d62c65e6bba692",
+    "beyond_eval/mujoco_controller.py": "2151450f7342c71753f00c24c9572d40ba1da8340d9ac64db84b813f79286aa7",
+    "beyond_eval/run_benchmark.py": "39042eb6fa52c53031bd51c4e83f24f30938098b9789e13797724792836f025d",
+    "beyond_eval/evaluate_reproduction.py": "3665ccd120a84e534c40ce45952af0a88db00ad1beb1cc1e5932c4ca2277be18",
+    "beyond_eval/tests/test_observation_sampling.py": "b341817bc3bd83a08c24dc2c03e04291fcb00e8400f25f991a1d9194cb2d7d86",
+    "beyond_eval/tests/test_camera_controller_integration.py": "26408f7c7b219f27bf3b33d38d46db178fe0f5d29379a007a898d404f941e178",
+    "overlap_sweep.py": "515e2b2a06ddce567832c467da4dcd47b6640fb58cb32ae5f8de0ff4ce4a01d5"
+  },
+  "description": "Only Stage5 added or modified files, paths relative to OpenVLA-OFT repository root"
+}

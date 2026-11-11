@@ -1,0 +1,11 @@
+{
+  "pass": true,
+  "directory": "beyond_eval/results/stage7_overlap_study/sync_50ms_calibration",
+  "stats": {
+    "episodes": 100,
+    "inference_requests": 1444,
+    "actions": 19375
+  },
+  "issues": [],
+  "scope": "Internal clock and causality invariants only; not real-hardware or source-paper equivalence"
+}

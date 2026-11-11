@@ -1,0 +1,22 @@
+{
+  "pass": true,
+  "scope": "dummy-action sequence, fixed task and initial state",
+  "args": {
+    "suite": "libero_spatial",
+    "task_id": 0,
+    "trial": 0,
+    "resolution": 256,
+    "steps": 20,
+    "sample_every": 4,
+    "optimized_mode": "native_on_request",
+    "state_tolerance": 1e-07,
+    "image_tolerance": 1.0,
+    "output": null
+  },
+  "mujoco_gl": "osmesa",
+  "max_sim_state_abs_diff": 0.0,
+  "max_image_pixel_abs_diff": 0.0,
+  "max_robot_observation_abs_diff": 0.0,
+  "num_image_comparisons": 10,
+  "missing_or_mismatched_keys": []
+}

@@ -1,0 +1,11 @@
+{
+  "pass": true,
+  "directory": "beyond_eval/results/diagnostic_20261110/task01_p010_223ms",
+  "stats": {
+    "episodes": 5,
+    "inference_requests": 355,
+    "actions": 2809
+  },
+  "issues": [],
+  "scope": "Internal clock and causality invariants only; not real-hardware or source-paper equivalence"
+}

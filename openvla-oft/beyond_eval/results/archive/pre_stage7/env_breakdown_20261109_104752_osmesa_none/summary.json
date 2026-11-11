@@ -1,0 +1,71 @@
+{
+  "mode": "env_only_no_model_no_video_no_pacing",
+  "gl_backend_requested": "osmesa",
+  "camera_mode": "none",
+  "camera_resolution": 256,
+  "camera_keys_returned": [],
+  "suite": "libero_spatial",
+  "task_id": 0,
+  "trial": 0,
+  "task": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+  "warmup_steps": 10,
+  "measured_steps": 80,
+  "nominal_dt_ms": 50.0,
+  "env_step_wall": {
+    "mean_ms": 11.293944412466317,
+    "median_ms": 11.357542000041576,
+    "p95_ms": 12.021704199923988,
+    "min_ms": 10.553761000664963,
+    "max_ms": 12.514592999650631,
+    "std_ms": 0.4882688302994175
+  },
+  "env_step_cpu": {
+    "mean_ms": 12.550750175000093,
+    "median_ms": 12.618292500000905,
+    "p95_ms": 13.359122599999473,
+    "min_ms": 11.728344000001556,
+    "max_ms": 13.90758600000197,
+    "std_ms": 0.5427303557346292
+  },
+  "cpu_wall_ratio": 1.1112813837782403,
+  "rtf_unpaced": 4.425146444716062,
+  "fraction_steps_over_50ms_pct": 0.0,
+  "instrumented_calls": {
+    "_update_observables": {
+      "count": 2000,
+      "latency": {
+        "mean_ms": 0.012431090503469022,
+        "median_ms": 0.0068394997470022645,
+        "p95_ms": 0.01612614964869862,
+        "min_ms": 0.005753000550612342,
+        "max_ms": 0.2688810000108788,
+        "std_ms": 0.025972704606304874
+      }
+    },
+    "_post_action": {
+      "count": 80,
+      "latency": {
+        "mean_ms": 0.043650525026350806,
+        "median_ms": 0.03967050042774645,
+        "p95_ms": 0.05087389995424018,
+        "min_ms": 0.03779100006795488,
+        "max_ms": 0.15883600008237408,
+        "std_ms": 0.015708429373496084
+      }
+    },
+    "_get_observations": {
+      "count": 80,
+      "latency": {
+        "mean_ms": 0.03687036255541898,
+        "median_ms": 0.033313500352960546,
+        "p95_ms": 0.04926149986204109,
+        "min_ms": 0.030766000236326363,
+        "max_ms": 0.09137899996858323,
+        "std_ms": 0.009921110986554653
+      }
+    }
+  },
+  "python_version": "3.10.12",
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+  "note": "Per-method timing may be nested; do not sum with env.step wall time. Camera ablation is DIAGNOSTIC ONLY and invalid for VLA policy evaluation."
+}

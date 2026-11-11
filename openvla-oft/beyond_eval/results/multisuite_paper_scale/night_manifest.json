@@ -1,0 +1,32 @@
+{
+  "suites": [
+    "libero_10",
+    "libero_spatial",
+    "libero_object",
+    "libero_goal"
+  ],
+  "checkpoints": {
+    "libero_10": "moojink/openvla-7b-oft-finetuned-libero-10",
+    "libero_spatial": "moojink/openvla-7b-oft-finetuned-libero-spatial",
+    "libero_object": "moojink/openvla-7b-oft-finetuned-libero-object",
+    "libero_goal": "moojink/openvla-7b-oft-finetuned-libero-goal"
+  },
+  "seed": 7,
+  "trials": 30,
+  "calib_trials": 10,
+  "sensor_latency_ms": 2.0,
+  "short_max_steps": 3000,
+  "long_max_steps": 5200,
+  "overlaps": [
+    0.1,
+    0.25,
+    0.5
+  ],
+  "calibration_period_ms": 50.0,
+  "control_timestep_ms": 50.0,
+  "timebase": "virtual_event",
+  "observation_mode": "native_on_request",
+  "hold_between": "zero_delta",
+  "hold_stall": "zero_delta",
+  "warning": "Modeled inference latency replay, not simultaneous GPU-physics execution; not paper-identical"
+}

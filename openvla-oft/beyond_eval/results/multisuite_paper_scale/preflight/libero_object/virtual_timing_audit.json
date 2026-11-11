@@ -1,0 +1,11 @@
+{
+  "pass": true,
+  "directory": "/home/natsuki/vla-reproduction/openvla-oft/beyond_eval/results/multisuite_paper_scale/preflight/libero_object",
+  "stats": {
+    "episodes": 1,
+    "inference_requests": 5,
+    "actions": 60
+  },
+  "issues": [],
+  "scope": "Internal clock and causality invariants only; not real-hardware or source-paper equivalence"
+}

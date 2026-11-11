@@ -1,0 +1,12 @@
+{
+  "suite": "libero_10",
+  "checkpoint": "moojink/openvla-7b-oft-finetuned-libero-10",
+  "RTTmax_mean_episode_max_ms": 327.645929020393,
+  "calibration_episode_count": 100,
+  "periods_ms": {
+    "0.1": 491.4688935305895,
+    "0.25": 245.73444676529476,
+    "0.5": 122.86722338264738
+  },
+  "simulation_time_cap_s": 260.0
+}

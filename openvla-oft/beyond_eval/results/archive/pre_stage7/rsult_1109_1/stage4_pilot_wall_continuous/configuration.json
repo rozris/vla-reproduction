@@ -1,0 +1,23 @@
+{
+  "mode": "sync",
+  "overlap": 0.1,
+  "control_period_ms": 300.0,
+  "rtt_max_ms": null,
+  "chunk_size": 8,
+  "timeline": "wall_continuous",
+  "hold_between": "zero_delta",
+  "hold_stall": "zero_delta",
+  "step_budget": "control",
+  "suite": "libero_spatial",
+  "checkpoint": "moojink/openvla-7b-oft-finetuned-libero-spatial",
+  "task_id": 0,
+  "num_tasks": 10,
+  "trials": 1,
+  "max_steps": 30,
+  "stabilize_steps": 10,
+  "seed": 7,
+  "save_video": false,
+  "output_dir": "beyond_eval/results/stage4_pilot_wall_continuous",
+  "gpu_name": "NVIDIA GeForce RTX 4070 SUPER",
+  "reproduction_note": "Timing hypotheses; author simulator timebase unspecified; local thread no WebSocket"
+}

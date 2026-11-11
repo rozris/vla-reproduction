@@ -1,0 +1,11 @@
+{
+  "pass": true,
+  "directory": "/home/natsuki/vla-reproduction/openvla-oft/beyond_eval/results/multisuite_paper_scale/overlaps/libero_goal/overlap_10pct/task_00",
+  "stats": {
+    "episodes": 30,
+    "inference_requests": 1230,
+    "actions": 9720
+  },
+  "issues": [],
+  "scope": "Internal clock and causality invariants only; not real-hardware or source-paper equivalence"
+}

@@ -1,0 +1,145 @@
+{
+  "schema": 1,
+  "created_utc": "2026-11-09T17:55:06.678421+00:00",
+  "root": "/home/natsuki/vla-reproduction/openvla-oft",
+  "protected_paths": [
+    "beyond_eval/results/stage7_overlap_study",
+    "beyond_eval/sim_settings.py",
+    "beyond_eval/virtual_controller.py",
+    "beyond_eval/run_benchmark.py",
+    "beyond_eval/tests",
+    "overlap_sweep.py",
+    "run_stage7_overlap_study.sh",
+    "summarize_stage7_overlap.py",
+    ".git",
+    "rollouts"
+  ],
+  "moves": [
+    {
+      "source": "README_STAGE7_OVERLAP_EVAL_JA.md",
+      "destination": "docs/reproduction/stage7/README_OVERLAP_EVAL_JA.md",
+      "fingerprint": {
+        "sha256": "f9fd7306ee18c0b7093b32e10edd0c1a0f76104c21751b727551b36e9856ab31",
+        "files": 1,
+        "bytes": 6099
+      }
+    },
+    {
+      "source": "STAGE7_1_FAIR_SWEEP_JA.md",
+      "destination": "docs/reproduction/stage7/STAGE7_1_FAIR_SWEEP_JA.md",
+      "fingerprint": {
+        "sha256": "242dc727b18075d97a497f5a699b91e0e5cd878e8a3e6a13200d286d52fa47cb",
+        "files": 1,
+        "bytes": 5193
+      }
+    },
+    {
+      "source": "STAGE7_HORIZON_FIX_JA.md",
+      "destination": "docs/reproduction/stage7/STAGE7_HORIZON_FIX_JA.md",
+      "fingerprint": {
+        "sha256": "2b53b9c812d21c080c4acbd625a750783b8f311d7ae78f9c82a9db6b294ee2be",
+        "files": 1,
+        "bytes": 5379
+      }
+    },
+    {
+      "source": "STAGE5_REPRODUCTION_20261109.md",
+      "destination": "docs/reproduction/stage5/STAGE5_REPRODUCTION_20261109.md",
+      "fingerprint": {
+        "sha256": "50df5bb488abb3954176efb7337d6c6f42d812da4830b18f828965230d21a254",
+        "files": 1,
+        "bytes": 8881
+      }
+    },
+    {
+      "source": "STAGE5_PATCH_MANIFEST.json",
+      "destination": "docs/reproduction/stage5/STAGE5_PATCH_MANIFEST.json",
+      "fingerprint": {
+        "sha256": "5a343b3d7255b0f1a79e7d722ceae10c3fcc7be33994bc98940ea5f141c7c032",
+        "files": 1,
+        "bytes": 1196
+      }
+    },
+    {
+      "source": "REPRODUCTION_AUDIT_20261028.md",
+      "destination": "docs/reproduction/audits/REPRODUCTION_AUDIT_20261028.md",
+      "fingerprint": {
+        "sha256": "ebafa7deb82a9d0c8e25f4fc8a717b6494b7c148e608df99eaa3f80619e62093",
+        "files": 1,
+        "bytes": 7813
+      }
+    },
+    {
+      "source": "REDNE",
+      "destination": "docs/reproduction/legacy_notes",
+      "fingerprint": {
+        "sha256": "d68b318546f0ab4b549521a36ceaf76c53c77ed0e3423f5e66f40e68353d2b22",
+        "files": 4,
+        "bytes": 19907
+      }
+    },
+    {
+      "source": "beyond_eval/results/~1109",
+      "destination": "beyond_eval/results/archive/pre_stage7",
+      "fingerprint": {
+        "sha256": "804c1da1622751917c4207f0c90dc0a7f68886fc90dd2e77c345541152aa64d5",
+        "files": 590,
+        "bytes": 60537236
+      }
+    },
+    {
+      "source": "beyond_eval/results/stage7_sync_calib_pilot",
+      "destination": "beyond_eval/results/archive/development/stage7_sync_calib_pilot",
+      "fingerprint": {
+        "sha256": "c5f58ff7c03b278b579525bbbc6a61e5da2695316b80017eb875a60565c57a1f",
+        "files": 1,
+        "bytes": 898
+      }
+    },
+    {
+      "source": "beyond_eval/results/stage7_sync_calib_horizonfixed",
+      "destination": "beyond_eval/results/archive/development/stage7_sync_calib_horizonfixed",
+      "fingerprint": {
+        "sha256": "1ac25b2fda16a6af71f6addce8f961d47bd95d936330616c6fe06e8daf93d7be",
+        "files": 5,
+        "bytes": 368803
+      }
+    },
+    {
+      "source": "beyond_eval/results/stage7_sync_50ms_comparison",
+      "destination": "beyond_eval/results/archive/development/stage7_sync_50ms_comparison",
+      "fingerprint": {
+        "sha256": "3c84434eeaba348732446e0d1486483d027d5395d19de0f64038b29e7fef1697",
+        "files": 4,
+        "bytes": 248511
+      }
+    }
+  ],
+  "created_files": [
+    {
+      "path": "docs/README.md",
+      "fingerprint": {
+        "sha256": "1688bba60f5b59537a5028e9db826b6612f329afcb05d16ed2fbeb749122f267",
+        "files": 1,
+        "bytes": 1823
+      }
+    },
+    {
+      "path": "docs/REORGANIZATION_NOTES_JA.md",
+      "fingerprint": {
+        "sha256": "a8d55b918c4a45944f933bac4093bec2981ef0157088b1d799a6ed4310c6d3f6",
+        "files": 1,
+        "bytes": 813
+      }
+    },
+    {
+      "path": "README.md",
+      "fingerprint": {
+        "sha256": "2b8286cfac598e9764170ed9ed010a91b3f2777026a19184e9a0e5cf6d3d5140",
+        "files": 1,
+        "bytes": 1182
+      }
+    }
+  ],
+  "skipped_missing": []
+}
