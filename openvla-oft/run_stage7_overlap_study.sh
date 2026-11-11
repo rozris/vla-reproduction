@@ -26,7 +26,7 @@ fi
 export HF_HOME="${HF_HOME:-$HOME/vla-reproduction/hf-cache}"
 export MUJOCO_GL="${MUJOCO_GL:-osmesa}"
 
-COMMON=(--timeline virtual_event --observation-mode native_on_request
+COMMON=(--timeline virtual_event --prefetch-timing legacy_after_step --env-step-ms 50 --observation-mode native_on_request
   --suite libero_spatial --checkpoint "$CKPT"
   --step-budget env --max-steps "$MAX_STEPS"
   --env-horizon-policy extend

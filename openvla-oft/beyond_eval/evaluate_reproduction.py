@@ -14,6 +14,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .calibration import load_sync_calibration
+from .metrics import robot_success_sec
 
 
 def read_csv(path):
@@ -37,6 +38,7 @@ def load_run(path: Path, rtt_calib=None):
         raise ValueError(f"No episodes in {path}")
     tasks = defaultdict(list)
     successful_episode_wall_by_task = defaultdict(list)
+    successful_robot_by_task = defaultdict(list)
     successful_episode_staleness_by_task = defaultdict(list)
     episode_ids = set()
     issues = []
@@ -49,6 +51,10 @@ def load_run(path: Path, rtt_calib=None):
         tasks[row["task_id"]].append(float(is_success))
         if is_success:
             successful_episode_wall_by_task[row["task_id"]].append(float(row["wall_sec"]))
+            robot_time = robot_success_sec({**row, "timeline": cfg.get("timeline", "sim_continuous")})
+            if robot_time is None:
+                raise ValueError(f"Missing successful robot time at {key}")
+            successful_robot_by_task[row["task_id"]].append(robot_time)
         if float(row["physics_step_ms"]) <= 0:
             issues.append(f"invalid env control timestep at {key}")
         if abs(float(row["simulation_sec"]) - float(row["physics_steps"]) * float(row["physics_step_ms"]) / 1000) > .003:
@@ -119,8 +125,18 @@ def load_run(path: Path, rtt_calib=None):
     hold_between = cfg.get("hold_between", "zero_delta")
     hold_stall = cfg.get("hold_stall", "zero_delta")
     step_budget = cfg.get("step_budget", "control")
+    robot_intervals = sim_intervals if timeline == "virtual_event" else intervals
+    robot_by_task = {k:statistics.mean(v) for k,v in successful_robot_by_task.items()}
     return dict(
         dir=str(path), mode=cfg["mode"], overlap=p, timeline=timeline,
+        prefetch_timing=cfg.get("prefetch_timing", "legacy_after_step"),
+        env_step_ms=cfg.get("env_step_ms", 50.0),
+        robot_timebase="virtual" if timeline == "virtual_event" else "wall",
+        successful_robot_by_task=robot_by_task,
+        mean_successful_robot_sec_task_equal=statistics.mean(robot_by_task.values()) if robot_by_task else None,
+        zero_success_tasks=sorted(set(tasks)-set(robot_by_task)),
+        control_interval_robot_mean_ms=mean_or_none(robot_intervals),
+        control_interval_robot_abs_error_pct=(100*statistics.mean(abs(v-configured_period) for v in robot_intervals)/configured_period if robot_intervals else None),
         checkpoint=cfg.get("checkpoint"), suite=cfg.get("suite"),
         seed=cfg.get("seed"), max_steps=cfg.get("max_steps"),
         stabilize_steps=cfg.get("stabilize_steps"),
@@ -159,7 +175,7 @@ def evaluate(paths: list[Path], calibration_dir: Path | None, min_trials: int, p
     runs = [load_run(p, calib) for p in paths]
     groups = {(r["suite"],r["checkpoint"],r["timeline"],r["hold_between"],r["hold_stall"],r["step_budget"],
                r["observation_mode"],r["warmup_inferences"],r["seed"],r["max_steps"],
-               r["stabilize_steps"],r["chunk_size"],r["gpu_name"],tuple(r["task_ids"])) for r in runs}
+               r["stabilize_steps"],r["chunk_size"],r["gpu_name"],r["prefetch_timing"],r["env_step_ms"],tuple(r["task_ids"])) for r in runs}
     issues = []
     if not all(r["mode"] == "async" for r in runs):
         issues.append("Compare async sweep results only; sync runs belong to calibration")
@@ -176,10 +192,12 @@ def evaluate(paths: list[Path], calibration_dir: Path | None, min_trials: int, p
         baseline_cfg = json.loads((calibration_dir / "configuration.json").read_text(encoding="utf-8"))
         for r in runs:
             for name in ("suite", "checkpoint", "timeline", "hold_between", "hold_stall", "step_budget",
-                         "observation_mode", "warmup_inferences", "seed", "stabilize_steps", "chunk_size", "gpu_name"):
+                         "observation_mode", "warmup_inferences", "seed", "stabilize_steps", "chunk_size", "gpu_name", "prefetch_timing", "env_step_ms"):
                 old = baseline_cfg.get(name)
                 if name == "observation_mode": old = baseline_cfg.get(name, "all_ticks")
                 if name == "warmup_inferences": old = baseline_cfg.get(name, 0)
+                if name == "prefetch_timing": old = baseline_cfg.get(name, "legacy_after_step")
+                if name == "env_step_ms": old = baseline_cfg.get(name, 50.0)
                 if old != r.get(name):
                     issues.append(f"{r['dir']}: sync baseline mismatch in {name}: {old!r} != {r.get(name)!r}")
     for r in runs:
@@ -191,8 +209,8 @@ def evaluate(paths: list[Path], calibration_dir: Path | None, min_trials: int, p
             issues.append(f"{r['dir']}: action dispatch uses simulated time, so wall-clock cadence must be checked separately")
         if r["observation_mode"] == "on_request":
             issues.append(f"{r['dir']}: on_request observation optimization requires state/image equivalence validation")
-        if r["control_interval_wall_abs_error_pct"] is not None and r["control_interval_wall_abs_error_pct"] > period_tol_pct:
-            issues.append(f"{r['dir']}: realized wall-time control cadence >{period_tol_pct}% mean absolute deviation")
+        if r["control_interval_robot_abs_error_pct"] is not None and r["control_interval_robot_abs_error_pct"] > period_tol_pct:
+            issues.append(f"{r['dir']}: realized robot-time control cadence >{period_tol_pct}% mean absolute deviation")
         if r["issues"]:
             issues.append(f"{r['dir']}: {len(r['issues'])} episode/action trace consistency issues")
     trend = {}
@@ -203,14 +221,14 @@ def evaluate(paths: list[Path], calibration_dir: Path | None, min_trials: int, p
             all(a <= b for a,b in zip(staleness_values,staleness_values[1:]))
             if all(v is not None for v in staleness_values) else None)
         trend["success_nonincreasing"] = all(a["success_rate_task_equal_pct"] >= b["success_rate_task_equal_pct"] for a,b in zip(sorted_runs,sorted_runs[1:]))
-        common_success_tasks = set.intersection(*(set(r["successful_wall_by_task"]) for r in sorted_runs))
+        common_success_tasks = set.intersection(*(set(r["successful_robot_by_task"]) for r in sorted_runs))
         trend["common_successful_task_count"] = len(common_success_tasks)
         if common_success_tasks:
-            times = [statistics.mean(r["successful_wall_by_task"][t] for t in common_success_tasks) for r in sorted_runs]
-            trend["successful_episode_wall_time_nonincreasing_on_common_tasks"] = all(a>=b for a,b in zip(times,times[1:]))
-            trend["common_task_successful_wall_sec"] = times
+            times = [statistics.mean(r["successful_robot_by_task"][t] for t in common_success_tasks) for r in sorted_runs]
+            trend["successful_robot_time_nonincreasing_on_common_tasks"] = all(a>=b for a,b in zip(times,times[1:]))
+            trend["common_task_successful_robot_sec"] = times
         else:
-            trend["successful_episode_wall_time_nonincreasing_on_common_tasks"] = None
+            trend["successful_robot_time_nonincreasing_on_common_tasks"] = None
         common_staleness_tasks = set.intersection(*(set(r["successful_staleness_by_task"])
                                                    for r in sorted_runs))
         trend["common_successful_staleness_task_count"] = len(common_staleness_tasks)
@@ -238,12 +256,12 @@ def evaluate(paths: list[Path], calibration_dir: Path | None, min_trials: int, p
 
 def markdown_report(result: dict) -> str:
     lines = ["# Beyond LLM Section 5 再現性監査", "", "この報告は *原著者と完全一致* を自動判定するものではありません。", "",
-             "| Overlap | Timeline | 成功率(タスク等重み) | 成功エピソード実時間 (タスク等重み) | 全エピソード実時間 | 指定Δt | 実測Action間隔 | 実測周期MAE | RTF |",
+             "| Overlap | Timeline | 成功率(タスク等重み) | 成功時間 (タスク等重み・仮想/壁時計) | ホスト実行時間 | 指定Δt | ロボット時間のAction間隔 | 実測周期MAE | RTF |",
              "|---:|---|---:|---:|---:|---:|---:|---:|---:|"]
     for r in result["runs"]:
         fmt=lambda a,n=1: "未測定" if a is None else f"{a:.{n}f}"
-        lines.append(f"| {r['overlap']*100:.0f}% | {r['timeline']} | {fmt(r['success_rate_task_equal_pct'])}% | {fmt(r['mean_successful_episode_wall_sec_task_equal'])}s | {fmt(r['mean_wall_episode_sec'])}s | {fmt(r['control_period_requested_ms'])}ms | {fmt(r['control_interval_wall_mean_ms'])}ms | {fmt(r['control_interval_wall_abs_error_pct'])}% | {fmt(r['real_time_factor'],3)} |")
-    lines += ["", "成功エピソード実時間は原論文に合わせ成功試行のみのタスク等重み平均。ただし成功ゼロのタスクは集計できないため、各条件で成功したタスク数を確認する必要があります。", "", "## Overlap傾向", "", str(result["observed_overlap_trends"]), "", "## 未達・要検証事項", ""]
+        lines.append(f"| {r['overlap']*100:.0f}% | {r['timeline']} | {fmt(r['success_rate_task_equal_pct'])}% | {fmt(r['mean_successful_robot_sec_task_equal'])}s | {fmt(r['mean_wall_episode_sec'])}s | {fmt(r['control_period_requested_ms'])}ms | {fmt(r['control_interval_robot_mean_ms'])}ms | {fmt(r['control_interval_robot_abs_error_pct'])}% | {fmt(r['real_time_factor'],3)} |")
+    lines += ["", "成功時間はvirtual_eventではvirtual_task_sec、それ以外ではwall_secを使い、成功試行のみのタスク等重み平均。ただし成功ゼロのタスクは集計できないため、各条件で成功したタスク数を確認する必要があります。", "", "## Overlap傾向", "", str(result["observed_overlap_trends"]), "", "## 未達・要検証事項", ""]
     lines += ["- "+v for v in result["limitations_and_checks"]]
     lines += ["", "## 評価の範囲", result["scope"], "", "原論文: https://arxiv.org/abs/2610.05062", ""]
     return "\n".join(lines)

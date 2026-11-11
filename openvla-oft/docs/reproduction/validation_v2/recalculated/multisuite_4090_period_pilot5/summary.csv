@@ -1,0 +1,16 @@
+suite,overlap,episodes,tasks,successes,success_rate_task_equal_pct,successful_robot_sec_task_equal,successful_task_count,zero_success_tasks,successful_time_task_coverage,prefetch_timing,expected_tasks
+Short,0.1,30,6,13,43.333333333333336,24.772291666666668,4,"[""libero_goal/0"", ""libero_spatial/1""]",0.6666666666666666,legacy_after_step,30
+Short,0.25,30,6,24,80.0,15.541500000000003,5,"[""libero_spatial/0""]",0.8333333333333334,legacy_after_step,30
+Short,0.5,25,5,20,80.0,16.2175,4,"[""libero_spatial/0""]",0.8,legacy_after_step,30
+libero_10,0.1,10,2,7,70.0,65.86875,2,[],1.0,legacy_after_step,10
+libero_10,0.25,10,2,8,80.0,34.001666666666665,2,[],1.0,legacy_after_step,10
+libero_10,0.5,10,2,2,20.0,22.950000000000003,1,"[""libero_10/0""]",0.5,legacy_after_step,10
+libero_goal,0.1,10,2,5,50.0,23.310000000000002,1,"[""libero_goal/0""]",0.5,legacy_after_step,10
+libero_goal,0.25,10,2,10,100.0,14.040000000000001,2,[],1.0,legacy_after_step,10
+libero_goal,0.5,5,1,5,100.0,12.73,1,[],1.0,legacy_after_step,10
+libero_object,0.1,10,2,7,70.0,29.264583333333334,2,[],1.0,legacy_after_step,10
+libero_object,0.25,10,2,9,90.0,17.63875,2,[],1.0,legacy_after_step,10
+libero_object,0.5,10,2,10,100.0,18.900000000000002,2,[],1.0,legacy_after_step,10
+libero_spatial,0.1,10,2,1,10.0,17.25,1,"[""libero_spatial/1""]",0.5,legacy_after_step,10
+libero_spatial,0.25,10,2,5,50.0,14.35,1,"[""libero_spatial/0""]",0.5,legacy_after_step,10
+libero_spatial,0.5,10,2,5,50.0,14.34,1,"[""libero_spatial/0""]",0.5,legacy_after_step,10

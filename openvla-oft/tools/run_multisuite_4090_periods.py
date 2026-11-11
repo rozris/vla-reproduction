@@ -11,8 +11,13 @@ import csv
 import json
 import os
 from pathlib import Path
+
 import statistics
 import sys
+
+# Direct script execution starts sys.path at tools/, not the repository root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from beyond_eval.metrics import successful_task_mean, summarize_episodes
 
 from run_multisuite_night import (
     SUITES, OVERLAPS, say, csv_rows, read_json, save_csv, overlap_name,
@@ -132,8 +137,8 @@ def write_reports(root, baseline, opts):
             summary.append({
                 "suite": suite, "overlap": overlap, "period_ms": period,
                 "completed_tasks": len(valid_tasks), "episodes": len(full),
-                "successes": succeeded, "success_rate_pct": percent(succeeded,len(full)),
-                "mean_virtual_success_sec": mean(full,"virtual_task_sec", True),
+                "successes": succeeded, "success_rate_pct": summarize_episodes(full)["success_rate_task_equal_pct"] if full else "",
+                "mean_virtual_success_sec": successful_task_mean(full, "virtual_task_sec"),
                 "mean_staleness_ms": mean(full,"mean_staleness_ms"),
                 "stall_pct": percent(stalls, opportunities),
                 "mean_host_wall_sec": mean(full,"host_wall_sec"),

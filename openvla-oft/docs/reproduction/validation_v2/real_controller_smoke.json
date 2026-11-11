@@ -1,0 +1,17 @@
+{
+  "scope": "Real LIBERO Spatial task0 with scripted nonzero processed actions, no VLA; native_on_request",
+  "audit": {
+    "pass": true,
+    "stats": {
+      "episodes": 1,
+      "inference_requests": 3,
+      "actions": 20
+    },
+    "issues": [],
+    "scope": "Internal clock and causality invariants only; not real-hardware or source-paper equivalence"
+  },
+  "images_checked_nonzero": 6,
+  "physics_steps": 200,
+  "interstitial_hold_target_ticks": 180,
+  "stall_hold_target_ticks": 1
+}

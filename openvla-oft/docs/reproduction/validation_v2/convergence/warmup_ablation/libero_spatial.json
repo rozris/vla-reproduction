@@ -1,0 +1,119 @@
+{
+  "scope": "fixed processed-action replay in real LIBERO; no VLA/camera equivalence claim",
+  "arguments": {
+    "trace": "beyond_eval/results/multisuite_paper_scale/overlaps/libero_spatial/overlap_10pct/task_00/action_trace.csv",
+    "suite": "libero_spatial",
+    "task_id": 0,
+    "trial": 0,
+    "steps_ms": [
+      50,
+      10,
+      2
+    ],
+    "holds": [
+      "hold_target",
+      "zero_delta"
+    ],
+    "duration_s": 10.0,
+    "sample_ms": 50.0,
+    "position_tol_m": 0.005,
+    "rotation_tol_rad": 0.05,
+    "joint_tol_rad": 0.05,
+    "output": "docs/reproduction/validation_v2/convergence/libero_spatial.json",
+    "save_trajectories": false
+  },
+  "trace_sha256": "d70fbe5f5a31feae79c18fffa03131c4600bece04d09bf0be73dfd58fc49fb2b",
+  "versions": {
+    "mujoco": "3.3.2",
+    "robosuite": "1.4.1",
+    "numpy": "1.26.4"
+  },
+  "fine_pair_pass": false,
+  "comparisons": [
+    {
+      "hold": "hold_target",
+      "reference_tick_ms": 2,
+      "candidate_tick_ms": 10,
+      "max_eef_position_error_m": 0.04138076883141374,
+      "rms_eef_position_error_m": 0.005880658513789471,
+      "max_eef_rotation_error_rad": 0.027757798798747454,
+      "max_joint_position_error_rad": 0.07724258023873465,
+      "pass": false
+    },
+    {
+      "hold": "hold_target",
+      "reference_tick_ms": 2,
+      "candidate_tick_ms": 50,
+      "max_eef_position_error_m": 0.09003238855867027,
+      "rms_eef_position_error_m": 0.013590298816633919,
+      "max_eef_rotation_error_rad": 0.0461812491793255,
+      "max_joint_position_error_rad": 0.17256765745022773,
+      "pass": false
+    },
+    {
+      "hold": "zero_delta",
+      "reference_tick_ms": 2,
+      "candidate_tick_ms": 10,
+      "max_eef_position_error_m": 0.044050667375597805,
+      "rms_eef_position_error_m": 0.024181172136128772,
+      "max_eef_rotation_error_rad": 0.020422340681559587,
+      "max_joint_position_error_rad": 0.1531993449749498,
+      "pass": false
+    },
+    {
+      "hold": "zero_delta",
+      "reference_tick_ms": 2,
+      "candidate_tick_ms": 50,
+      "max_eef_position_error_m": 0.21806500364538978,
+      "rms_eef_position_error_m": 0.11813620371245767,
+      "max_eef_rotation_error_rad": 0.08481225217306194,
+      "max_joint_position_error_rad": 0.8433006460776842,
+      "pass": false
+    }
+  ],
+  "runs": [
+    {
+      "tick_ms": 2,
+      "hold": "hold_target",
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "policy_actions": 21,
+      "sample_count": 200
+    },
+    {
+      "tick_ms": 10,
+      "hold": "hold_target",
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "policy_actions": 21,
+      "sample_count": 200
+    },
+    {
+      "tick_ms": 50,
+      "hold": "hold_target",
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "policy_actions": 21,
+      "sample_count": 200
+    },
+    {
+      "tick_ms": 2,
+      "hold": "zero_delta",
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "policy_actions": 21,
+      "sample_count": 200
+    },
+    {
+      "tick_ms": 10,
+      "hold": "zero_delta",
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "policy_actions": 21,
+      "sample_count": 200
+    },
+    {
+      "tick_ms": 50,
+      "hold": "zero_delta",
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "policy_actions": 21,
+      "sample_count": 200
+    }
+  ],
+  "trajectory_sha256": "d9c319391e25fe50cdd9025d23a7defa43981ac9fda35b1297a2e59578eba4fb"
+}

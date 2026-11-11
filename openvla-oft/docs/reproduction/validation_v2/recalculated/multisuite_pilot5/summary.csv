@@ -1,0 +1,16 @@
+suite,overlap,episodes,tasks,successes,success_rate_task_equal_pct,successful_robot_sec_task_equal,successful_task_count,zero_success_tasks,successful_time_task_coverage,prefetch_timing,expected_tasks
+Short,0.1,150,30,51,34.0,61.55214912280703,19,"[""libero_goal/0"", ""libero_goal/3"", ""libero_goal/5"", ""libero_goal/8"", ""libero_goal/9"", ""libero_object/5"", ""libero_spatial/1"", ""libero_spatial/4"", ""libero_spatial/5"", ""libero_spatial/6"", ""libero_spatial/8""]",0.6333333333333333,legacy_after_step,30
+Short,0.25,150,30,57,38.0,33.150877192982456,19,"[""libero_goal/0"", ""libero_goal/2"", ""libero_goal/3"", ""libero_goal/8"", ""libero_goal/9"", ""libero_object/5"", ""libero_spatial/0"", ""libero_spatial/1"", ""libero_spatial/4"", ""libero_spatial/6"", ""libero_spatial/8""]",0.6333333333333333,legacy_after_step,30
+Short,0.5,150,30,64,42.66666666666667,26.8379347826087,23,"[""libero_goal/3"", ""libero_goal/5"", ""libero_goal/8"", ""libero_spatial/0"", ""libero_spatial/3"", ""libero_spatial/5"", ""libero_spatial/8""]",0.7666666666666667,legacy_after_step,30
+libero_10,0.1,50,10,4,8.0,124.76666666666667,3,"[""libero_10/0"", ""libero_10/2"", ""libero_10/3"", ""libero_10/5"", ""libero_10/7"", ""libero_10/8"", ""libero_10/9""]",0.3,legacy_after_step,10
+libero_10,0.25,50,10,9,18.0,108.72166666666668,3,"[""libero_10/0"", ""libero_10/2"", ""libero_10/3"", ""libero_10/4"", ""libero_10/5"", ""libero_10/8"", ""libero_10/9""]",0.3,legacy_after_step,10
+libero_10,0.5,50,10,12,24.0,60.109,5,"[""libero_10/2"", ""libero_10/4"", ""libero_10/5"", ""libero_10/8"", ""libero_10/9""]",0.5,legacy_after_step,10
+libero_goal,0.1,50,10,11,22.000000000000004,47.486000000000004,5,"[""libero_goal/0"", ""libero_goal/3"", ""libero_goal/5"", ""libero_goal/8"", ""libero_goal/9""]",0.5,legacy_after_step,10
+libero_goal,0.25,50,10,16,32.0,28.356,5,"[""libero_goal/0"", ""libero_goal/2"", ""libero_goal/3"", ""libero_goal/8"", ""libero_goal/9""]",0.5,legacy_after_step,10
+libero_goal,0.5,50,10,17,34.0,18.939285714285717,7,"[""libero_goal/3"", ""libero_goal/5"", ""libero_goal/8""]",0.7,legacy_after_step,10
+libero_object,0.1,50,10,29,57.99999999999999,76.91000000000001,9,"[""libero_object/5""]",0.9,legacy_after_step,10
+libero_object,0.25,50,10,29,57.99999999999999,37.35037037037037,9,"[""libero_object/5""]",0.9,legacy_after_step,10
+libero_object,0.5,50,10,32,64.0,32.39725,10,[],1.0,legacy_after_step,10
+libero_spatial,0.1,50,10,11,22.000000000000004,47.97416666666667,5,"[""libero_spatial/1"", ""libero_spatial/4"", ""libero_spatial/5"", ""libero_spatial/6"", ""libero_spatial/8""]",0.5,legacy_after_step,10
+libero_spatial,0.25,50,10,12,24.0,30.386666666666667,5,"[""libero_spatial/0"", ""libero_spatial/1"", ""libero_spatial/4"", ""libero_spatial/6"", ""libero_spatial/8""]",0.5,legacy_after_step,10
+libero_spatial,0.5,50,10,15,30.0,26.787499999999998,6,"[""libero_spatial/0"", ""libero_spatial/3"", ""libero_spatial/5"", ""libero_spatial/8""]",0.6,legacy_after_step,10

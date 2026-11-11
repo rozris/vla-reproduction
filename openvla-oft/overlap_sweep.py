@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 from beyond_eval.calibration import load_sync_calibration
+from beyond_eval.metrics import successful_task_mean, summarize_episodes
 from beyond_eval import sim_settings as defaults
 
 EPISODE_NUMERIC_FIELDS = (
@@ -61,7 +62,7 @@ OPTIONAL_EPISODE_FIELDS = (
 )
 SUMMARY_COLUMNS = [
     "mode", "timeline", "hold_between", "hold_stall", "step_budget", "suite", "overlap", "task_id", "task", "trials", "successes", "failures",
-    "success_rate_pct", "success_virtual_task_samples",
+    "success_rate_pct", "successful_task_count", "zero_success_tasks", "success_virtual_task_samples",
     "avg_virtual_task_sec_success", "avg_host_wall_sec_success",
     *["avg_" + field for field in EPISODE_NUMERIC_FIELDS],
     *["avg_" + field for field in OPTIONAL_EPISODE_FIELDS],
@@ -153,15 +154,18 @@ def summarize(episodes, inference_rows, trace_rows, suite: str, overlap: float, 
         "trials": len(episodes),
         "successes": successes,
         "failures": len(episodes) - successes,
-        "success_rate_pct": percent(successes, len(episodes)),
+        "success_rate_pct": summarize_episodes(episodes)["success_rate_task_equal_pct"],
     }
+    task_metrics = summarize_episodes(episodes)
+    row["successful_task_count"] = task_metrics["successful_task_count"]
+    row["zero_success_tasks"] = json.dumps(task_metrics["zero_success_tasks"])
     completed = [e for e, ok in zip(episodes, results) if ok]
     virtual_success_times = [v for e in completed
                              if (v := optional_numeric(e, "virtual_task_sec")) is not None]
     host_success_times = [v for e in completed
                           if (v := optional_numeric(e, "host_wall_sec")) is not None]
     row["success_virtual_task_samples"] = len(virtual_success_times)
-    row["avg_virtual_task_sec_success"] = average(virtual_success_times)
+    row["avg_virtual_task_sec_success"] = successful_task_mean(episodes, "virtual_task_sec")
     row["avg_host_wall_sec_success"] = average(host_success_times)
     for field in EPISODE_NUMERIC_FIELDS:
         row["avg_" + field] = average([numeric(e, field) for e in episodes])
@@ -293,8 +297,10 @@ def parse_args():
     ap.add_argument("--overlaps", type=float, nargs="+", default=[0.10, 0.25, 0.50, 0.75])
     ap.add_argument("--timeline", choices=("sim_continuous", "wall_continuous", "wall_action_only", "virtual_event"),
                     default=defaults.TIMELINE)
-    ap.add_argument("--hold-between", choices=("zero_delta", "repeat_last"), default=defaults.HOLD_BETWEEN)
-    ap.add_argument("--hold-stall", choices=("zero_delta", "repeat_last"), default=defaults.HOLD_STALL)
+    ap.add_argument("--hold-between", choices=("zero_delta", "repeat_last", "hold_target"), default=defaults.HOLD_BETWEEN)
+    ap.add_argument("--hold-stall", choices=("zero_delta", "repeat_last", "hold_target"), default=defaults.HOLD_STALL)
+    ap.add_argument("--prefetch-timing", choices=("boundary_before_dispatch", "legacy_after_step"), default=defaults.PREFETCH_TIMING)
+    ap.add_argument("--env-step-ms", type=float, default=defaults.ENV_STEP_MS)
     ap.add_argument("--step-budget", choices=("control", "env"), default=defaults.STEP_BUDGET)
     ap.add_argument("--env-horizon-policy", choices=("extend", "truncate"), default=defaults.ENV_HORIZON_POLICY)
     ap.add_argument("--observation-mode", choices=("all_ticks", "on_request", "native_on_request"), default=defaults.OBSERVATION_MODE)
@@ -303,7 +309,7 @@ def parse_args():
                     help="Sensor delivery latency in virtual ms; native phase is preserved")
     ap.add_argument("--extra-transport-ms", type=float, default=defaults.EXTRA_TRANSPORT_MS,
                     help="Extra virtual response transport latency in ms")
-    ap.add_argument("--stabilize-steps", type=int, default=defaults.STABILIZE_STEPS)
+    ap.add_argument("--stabilize-steps", type=int, default=None, help="Omitted means 500 ms physical stabilization")
     ap.add_argument("--suite", default="libero_spatial")
     ap.add_argument("--checkpoint", default="moojink/openvla-7b-oft-finetuned-libero-spatial",
                     help="OpenVLA-OFT LIBERO checkpoint matching suite")
@@ -331,6 +337,10 @@ def parse_args():
 
 def main():
     args = parse_args()
+    if not math.isfinite(args.env_step_ms) or args.env_step_ms <= 0:
+        raise ValueError("--env-step-ms must be finite and positive")
+    if args.stabilize_steps is None:
+        args.stabilize_steps = math.ceil(500.0 / args.env_step_ms)
     if not args.overlaps or len({round(o, 6) for o in args.overlaps}) != len(args.overlaps):
         raise ValueError("Overlap values must be unique")
     if any(not (0 < o <= 1) for o in args.overlaps):
@@ -371,9 +381,9 @@ def main():
         base_cfg = json.loads((args.calibrate_from_sync_dir / "configuration.json").read_text(encoding="utf-8"))
         for key in ("timeline", "hold_between", "hold_stall", "step_budget",
                     "observation_mode", "env_horizon_policy", "warmup_inferences", "sensor_latency_ms",
-                    "extra_transport_ms", "stabilize_steps", "max_steps", "seed", "suite", "checkpoint"):
+                    "extra_transport_ms", "stabilize_steps", "max_steps", "seed", "suite", "checkpoint", "prefetch_timing", "env_step_ms"):
 
-            legacy_defaults = {"timeline": "sim_continuous", "hold_between": "zero_delta", "hold_stall": "zero_delta", "step_budget": "control", "observation_mode": "all_ticks", "warmup_inferences": 0, "env_horizon_policy": "extend"}
+            legacy_defaults = {"timeline": "sim_continuous", "hold_between": "zero_delta", "hold_stall": "zero_delta", "step_budget": "control", "observation_mode": "all_ticks", "warmup_inferences": 0, "env_horizon_policy": "extend", "prefetch_timing": "legacy_after_step", "env_step_ms": 50.0}
             baseline_value = base_cfg.get(key, legacy_defaults.get(key))
             expected_value = getattr(args, key)
             if key in ("sensor_latency_ms", "extra_transport_ms"):
@@ -392,8 +402,8 @@ def main():
     print("PERIODS:", {f"{o:.2f}": round(p, 3) for o,p in periods.items()}, flush=True)
     # Stage6 virtual clock operates on env.control_timestep=50 ms. Warn/refuse
     # impossible schedules BEFORE launching hours of GPU work.
-    if args.timeline == "virtual_event" and any(p < 50.0 - 1e-9 for p in periods.values()):
-        raise ValueError(f"A calibrated virtual_event period is below 50 ms: {periods}. "
+    if args.timeline == "virtual_event" and any(p < args.env_step_ms - 1e-9 for p in periods.values()):
+        raise ValueError(f"A calibrated virtual_event period is below {args.env_step_ms:g} ms: {periods}. "
                          "The current LIBERO control tick cannot dispatch it; change control resolution explicitly.")
     if args.dry_run:
         print("DRY RUN: calibration and configuration checks passed; no VLA inference executed.", flush=True)
@@ -422,10 +432,10 @@ def main():
                                      f"existing={old_config['control_period_ms']}, expected={periods[overlap]}")
                 legacy_defaults = {"timeline": "sim_continuous", "hold_between": "zero_delta",
                                    "hold_stall": "zero_delta", "step_budget": "control",
-                                   "observation_mode": "all_ticks", "warmup_inferences": 0, "env_horizon_policy": "extend"}
+                                   "observation_mode": "all_ticks", "warmup_inferences": 0, "env_horizon_policy": "extend", "prefetch_timing": "legacy_after_step", "env_step_ms": 50.0}
                 for key in ("timeline", "hold_between", "hold_stall", "step_budget",
                             "observation_mode", "env_horizon_policy", "warmup_inferences", "sensor_latency_ms",
-                            "extra_transport_ms", "stabilize_steps", "max_steps", "seed", "suite", "checkpoint"):
+                            "extra_transport_ms", "stabilize_steps", "max_steps", "seed", "suite", "checkpoint", "prefetch_timing", "env_step_ms"):
                     if old_config.get(key, legacy_defaults.get(key)) != getattr(args, key):
                         raise ValueError(f"Resume config mismatch for {key} at overlap={overlap}")
                 print(f"SKIP completed: overlap={overlap:.2f}", flush=True)
@@ -439,6 +449,7 @@ def main():
                     *(["--max-steps", str(args.max_steps)] if args.max_steps is not None else []),
                     "--control-period-ms", str(periods[overlap]),
                     "--output-dir", str(run_dir),
+                    "--prefetch-timing", args.prefetch_timing, "--env-step-ms", str(args.env_step_ms),
                     "--timeline", args.timeline, "--hold-between", args.hold_between,
                     "--hold-stall", args.hold_stall, "--step-budget", args.step_budget,
                     "--env-horizon-policy", args.env_horizon_policy,
@@ -474,6 +485,8 @@ def main():
         "overlaps": args.overlaps,
         "mode": "async",
         "timeline": args.timeline,
+        "prefetch_timing": args.prefetch_timing,
+        "env_step_ms": args.env_step_ms,
         "hold_between": args.hold_between,
         "hold_stall": args.hold_stall,
         "step_budget": args.step_budget,
@@ -494,11 +507,11 @@ def main():
         "run_commands": run_commands,
         "metric_notes": {
             "avg_*": "Unweighted arithmetic mean of episode-level values across trials",
-            "success_rate_pct": "Successful episodes / all episodes * 100",
+            "success_rate_pct": "Mean task-level success rate * 100 (tasks equally weighted)",
             "stall_rate_pct": "Sum(stalled_control_opportunities) / Sum(control_opportunities) * 100",
             "deadline_miss_rate_pct": "Sum(missed_physics_deadlines) / Sum(physics_steps) * 100",
             "real_time_factor": "Sum(simulation_sec) / Sum(wall_sec); host throughput only for virtual_event, NOT virtual robot task speed",
-            "avg_virtual_task_sec_success": "Mean virtual task completion time among successful episodes only; beware survivor bias across overlaps",
+            "avg_virtual_task_sec_success": "Mean of within-task successful virtual completion means; excludes tasks with zero successes, reported separately",
             "inference_ms_mean": "Mean of all inference requests (not episode means)",
             "action_staleness_ms_mean": "Mean over policy actions with a nonempty staleness_ms",
             "actual_step_interval_ms_mean": "Legacy: consecutive control trace samples separated by exactly one physics tick (undefined at longer control periods)",

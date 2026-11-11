@@ -17,11 +17,16 @@ import json
 import math
 import os
 from pathlib import Path
+
 import shutil
 import statistics
 import subprocess
 import sys
 import time
+
+# Direct script execution starts sys.path at tools/, not the repository root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from beyond_eval.metrics import successful_task_mean, summarize_episodes
 
 SUITES = {
     "libero_10": "moojink/openvla-7b-oft-finetuned-libero-10",
@@ -46,7 +51,7 @@ def read_json(path):
 
 def match_config(cfg, required, path):
     for k, v in required.items():
-        actual = cfg.get(k)
+        actual = cfg.get(k, {"prefetch_timing": "legacy_after_step", "env_step_ms": 50.0}.get(k))
         if isinstance(v, (float, int)) and not isinstance(v, bool):
             try:
                 if not math.isclose(float(actual), float(v), rel_tol=1e-7, abs_tol=1e-6):
@@ -135,7 +140,7 @@ def wait_for_idle(wait):
         busy = active_eval_pids()
 
 def common(suite, args, limit):
-    return ["--timeline", "virtual_event", "--observation-mode", "native_on_request",
+    return ["--timeline", "virtual_event", "--prefetch-timing", "legacy_after_step", "--env-step-ms", "50", "--observation-mode", "native_on_request",
             "--suite", suite, "--checkpoint", SUITES[suite],
             "--step-budget", "env", "--max-steps", str(limit),
             "--env-horizon-policy", "extend", "--hold-between", "zero_delta",
@@ -152,7 +157,8 @@ def requirement(suite, args, mode, overlap, period, limit, trials, task_id=None)
             "sensor_latency_ms":args.sensor_latency_ms, "warmup_inferences":1,
             "extra_transport_ms":0.0, "save_video":False,
             "hold_between":"zero_delta", "hold_stall":"zero_delta",
-            "env_horizon_policy":"extend", "stabilize_steps":10}
+            "env_horizon_policy":"extend", "stabilize_steps":10,
+            "prefetch_timing":"legacy_after_step", "env_step_ms":50.0}
 
 def check_audit(directory, cwd):
     cmd = [sys.executable, "-m", "beyond_eval.verify_virtual_timing", str(directory)]
@@ -239,8 +245,8 @@ def summaries(root, suite_list, args, periods):
                          "overlap":overlap,"period_ms":round(periods[suite][overlap],3),
                          "completed_tasks":len(complete)//args.trials,
                          "episodes":len(complete),"successes":len(succeeded),
-                         "success_rate_pct":round(100*len(succeeded)/len(complete),3) if complete else "",
-                         "avg_virtual_success_sec":mean([float(r["virtual_task_sec"]) for r in succeeded]),
+                         "success_rate_pct":summarize_episodes(complete)["success_rate_task_equal_pct"] if complete else "",
+                         "avg_virtual_success_sec":successful_task_mean(complete, "virtual_task_sec"),
                          "avg_episode_staleness_ms":mean([float(r["mean_staleness_ms"]) for r in complete
                                                             if r.get("mean_staleness_ms")]),
                          "stall_rate_pct":round(100*stalls/controls,3) if controls else "",

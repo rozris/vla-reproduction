@@ -1,0 +1,7 @@
+[
+  {
+    "directory": "multisuite_paper_scale/overlaps/libero_10/overlap_10pct/task_01",
+    "episodes": 30,
+    "reason": "incomplete batch or missing/mismatched saved timing audit"
+  }
+]

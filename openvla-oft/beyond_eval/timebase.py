@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from math import floor, isfinite
 
 TIMELINES = ("sim_continuous", "wall_continuous", "wall_action_only", "virtual_event")
-HOLD_POLICIES = ("zero_delta", "repeat_last")
+HOLD_POLICIES = ("zero_delta", "repeat_last", "hold_target")
 
 
 def validate_options(timeline: str, hold_between: str, hold_stall: str) -> None:

@@ -1,0 +1,7 @@
+[
+  {
+    "directory": "multisuite_4090_period_pilot5/overlaps/libero_goal/overlap_50pct/task_01",
+    "episodes": 4,
+    "reason": "incomplete batch or missing/mismatched saved timing audit"
+  }
+]
