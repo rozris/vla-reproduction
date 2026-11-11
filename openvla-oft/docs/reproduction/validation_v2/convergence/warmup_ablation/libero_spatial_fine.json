@@ -1,0 +1,95 @@
+{
+  "scope": "fixed processed-action replay in real LIBERO; no VLA/camera equivalence claim",
+  "arguments": {
+    "trace": "beyond_eval/results/multisuite_paper_scale/overlaps/libero_spatial/overlap_10pct/task_00/action_trace.csv",
+    "suite": "libero_spatial",
+    "task_id": 0,
+    "trial": 0,
+    "steps_ms": [
+      2.0,
+      4.0,
+      10.0,
+      50.0
+    ],
+    "holds": [
+      "hold_target"
+    ],
+    "duration_s": 10.0,
+    "sample_ms": 100.0,
+    "position_tol_m": 0.005,
+    "rotation_tol_rad": 0.05,
+    "joint_tol_rad": 0.05,
+    "output": "docs/reproduction/validation_v2/convergence/libero_spatial_fine.json",
+    "save_trajectories": false
+  },
+  "trace_sha256": "d70fbe5f5a31feae79c18fffa03131c4600bece04d09bf0be73dfd58fc49fb2b",
+  "versions": {
+    "mujoco": "3.3.2",
+    "robosuite": "1.4.1",
+    "numpy": "1.26.4"
+  },
+  "fine_pair_pass": false,
+  "comparisons": [
+    {
+      "hold": "hold_target",
+      "reference_tick_ms": 2.0,
+      "candidate_tick_ms": 4.0,
+      "max_eef_position_error_m": 0.03649624833216837,
+      "rms_eef_position_error_m": 0.004800435360815845,
+      "max_eef_rotation_error_rad": 0.04187804344817971,
+      "max_joint_position_error_rad": 0.051683945785825025,
+      "pass": false
+    },
+    {
+      "hold": "hold_target",
+      "reference_tick_ms": 2.0,
+      "candidate_tick_ms": 10.0,
+      "max_eef_position_error_m": 0.04138076883141374,
+      "rms_eef_position_error_m": 0.006089770207697051,
+      "max_eef_rotation_error_rad": 0.02765973160497936,
+      "max_joint_position_error_rad": 0.07724258023873465,
+      "pass": false
+    },
+    {
+      "hold": "hold_target",
+      "reference_tick_ms": 2.0,
+      "candidate_tick_ms": 50.0,
+      "max_eef_position_error_m": 0.09003238855867027,
+      "rms_eef_position_error_m": 0.014161468503833426,
+      "max_eef_rotation_error_rad": 0.04427599114599832,
+      "max_joint_position_error_rad": 0.17256765745022773,
+      "pass": false
+    }
+  ],
+  "runs": [
+    {
+      "tick_ms": 2.0,
+      "hold": "hold_target",
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "policy_actions": 21,
+      "sample_count": 100
+    },
+    {
+      "tick_ms": 4.0,
+      "hold": "hold_target",
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "policy_actions": 21,
+      "sample_count": 100
+    },
+    {
+      "tick_ms": 10.0,
+      "hold": "hold_target",
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "policy_actions": 21,
+      "sample_count": 100
+    },
+    {
+      "tick_ms": 50.0,
+      "hold": "hold_target",
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "policy_actions": 21,
+      "sample_count": 100
+    }
+  ],
+  "trajectory_sha256": "18cecaa1ad511f3bbb85057165a913951025610da1322952ecead937953e5c95"
+}

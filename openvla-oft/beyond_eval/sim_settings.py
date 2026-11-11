@@ -24,8 +24,8 @@ OBSERVATION_MODE = "native_on_request"  # verified Task 0; verify more tasks bef
 CONTROL_PERIOD_MS = 300.0  # PILOT ONLY; replace with RTT-calibrated period for sweep
 SENSOR_LATENCY_MS = 2.0  # virtual sensor sample -> policy-side availability, in ms
 EXTRA_TRANSPORT_MS = 0.0  # model return transport, beyond measured local inference pipeline
-HOLD_BETWEEN = "zero_delta"
-HOLD_STALL = "zero_delta"
+HOLD_BETWEEN = "hold_target"
+HOLD_STALL = "hold_target"
 STEP_BUDGET = "control"
 WARMUP_INFERENCES = 1  # pilot recommendation; same setting required for RTT calibration
 SAVE_VIDEO = False  # native_on_request cannot render a full-frame video every tick
@@ -35,3 +35,6 @@ STABILIZE_STEPS = 10
 #   extend: allow the full action-control budget (may exceed LIBERO's 1000 ticks).
 #   truncate: preserve LIBERO's original horizon and record a failed/truncated episode.
 ENV_HORIZON_POLICY = "extend"
+
+PREFETCH_TIMING = "boundary_before_dispatch"
+ENV_STEP_MS = 2.0  # native MuJoCo timestep; legacy runners explicitly retain 50 ms

@@ -11,6 +11,7 @@ import math
 from collections import defaultdict
 from pathlib import Path
 from statistics import fmean
+from beyond_eval.metrics import summarize_episodes
 
 
 def load_csv(path):
@@ -93,7 +94,9 @@ def summarize(root: Path):
         stalls=sum(int(float(r.get('stalled_control_opportunities') or 0)) for r in episodes)
         opp=sum(int(float(r.get('control_opportunities') or 0)) for r in episodes)
         action_summary.append({'overlap':overlap,'n':len(episodes),'success':len(success),
-            'success_rate_pct':100*len(success)/len(episodes),
+            'success_rate_pct':summarize_episodes(episodes)['success_rate_task_equal_pct'],
+            'mean_virtual_task_success_s_task_equal':summarize_episodes(episodes)['successful_robot_sec_task_equal'],
+            'successful_task_count':summarize_episodes(episodes)['successful_task_count'],
             'sr_wilson95_low_pct':low,'sr_wilson95_high_pct':high,
             'mean_virtual_task_success_s_raw':average(num(r,'virtual_task_sec') for r in success),
             'mean_staleness_policy_ms':average(num(r,'staleness_ms') for r in policy),
@@ -139,13 +142,13 @@ def summarize(root: Path):
     lines=[f'# Overlap analysis: {root}', '',
         'Same control settings and initial states across overlap conditions are assumed; verify configurations.',
         'Success-only means are subject to survivorship bias. Task-equal common-task and same-trial paired means are supplementary.',
-        '', '|Overlap|Success/n|SR (Wilson 95%)|Mean staleness ms|Stall %|Virtual task s (raw successful)|Virtual task s (task-equal common)|Virtual task s (paired successful)|',
+        '', '|Overlap|Success/n|SR (Wilson 95%)|Mean staleness ms|Stall %|Virtual task s (task equal)|Virtual task s (task-equal common)|Virtual task s (paired successful)|',
         '|---:|---:|---:|---:|---:|---:|---:|---:|']
     for a in action_summary:
         lines.append('|{overlap:.0%}|{success}/{n}|{success_rate_pct:.1f}% ({lo}–{hi}%)|{stale}|{stall}|{raw}|{equal}|{paired}|'.format(
             **a,lo=as_text(a['sr_wilson95_low_pct'],1),hi=as_text(a['sr_wilson95_high_pct'],1),
             stale=as_text(a['mean_staleness_policy_ms']),stall=as_text(a['stall_rate_pct']),
-            raw=as_text(a['mean_virtual_task_success_s_raw']),
+            raw=as_text(a['mean_virtual_task_success_s_task_equal']),
             equal=as_text(a['task_equal_success_time_s_common_tasks']),
             paired=as_text(a['paired_success_time_s_common_trials'])))
     lines+=['',f'Common successful tasks in all overlaps: {len(common_success_tasks)}',

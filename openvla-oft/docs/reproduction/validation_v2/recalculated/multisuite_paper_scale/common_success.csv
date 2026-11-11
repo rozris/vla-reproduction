@@ -1,0 +1,16 @@
+suite,overlap,common_success_tasks,task_equal_success_sec_common_tasks,common_success_trials,task_equal_success_sec_common_trials
+Short,0.1,2,59.22395833333334,9,74.19444444444444
+Short,0.25,2,30.823333333333334,9,37.166666666666664
+Short,0.5,2,39.63392857142858,9,26.044444444444444
+libero_10,0.1,1,143.41250000000002,0,
+libero_10,0.25,1,93.36875,0,
+libero_10,0.5,1,57.06666666666667,0,
+libero_goal,0.1,0,,0,
+libero_goal,0.25,0,,0,
+libero_goal,0.5,0,,0,
+libero_object,0.1,1,78.28958333333334,9,74.19444444444444
+libero_object,0.25,1,41.78,9,37.166666666666664
+libero_object,0.5,1,25.967857142857145,9,26.044444444444444
+libero_spatial,0.1,1,40.15833333333334,0,
+libero_spatial,0.25,1,19.866666666666667,0,
+libero_spatial,0.5,1,53.300000000000004,0,

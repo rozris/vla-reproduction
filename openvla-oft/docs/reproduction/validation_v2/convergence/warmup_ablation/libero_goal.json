@@ -1,0 +1,119 @@
+{
+  "scope": "fixed processed-action replay in real LIBERO; no VLA/camera equivalence claim",
+  "arguments": {
+    "trace": "beyond_eval/results/multisuite_paper_scale/overlaps/libero_goal/overlap_10pct/task_00/action_trace.csv",
+    "suite": "libero_goal",
+    "task_id": 0,
+    "trial": 0,
+    "steps_ms": [
+      50,
+      10,
+      2
+    ],
+    "holds": [
+      "hold_target",
+      "zero_delta"
+    ],
+    "duration_s": 10.0,
+    "sample_ms": 50.0,
+    "position_tol_m": 0.005,
+    "rotation_tol_rad": 0.05,
+    "joint_tol_rad": 0.05,
+    "output": "docs/reproduction/validation_v2/convergence/libero_goal.json",
+    "save_trajectories": false
+  },
+  "trace_sha256": "5ee7464ab24f71c477732271617e06fde2759b08175c45643f1701723ae28722",
+  "versions": {
+    "mujoco": "3.3.2",
+    "robosuite": "1.4.1",
+    "numpy": "1.26.4"
+  },
+  "fine_pair_pass": true,
+  "comparisons": [
+    {
+      "hold": "hold_target",
+      "reference_tick_ms": 2,
+      "candidate_tick_ms": 10,
+      "max_eef_position_error_m": 0.0010789167215833457,
+      "rms_eef_position_error_m": 0.0007174633482399332,
+      "max_eef_rotation_error_rad": 0.0025554033810586876,
+      "max_joint_position_error_rad": 0.0097251592581038,
+      "pass": true
+    },
+    {
+      "hold": "hold_target",
+      "reference_tick_ms": 2,
+      "candidate_tick_ms": 50,
+      "max_eef_position_error_m": 0.00823543026043387,
+      "rms_eef_position_error_m": 0.004471101237504683,
+      "max_eef_rotation_error_rad": 0.027535991056972228,
+      "max_joint_position_error_rad": 0.10186615587881753,
+      "pass": false
+    },
+    {
+      "hold": "zero_delta",
+      "reference_tick_ms": 2,
+      "candidate_tick_ms": 10,
+      "max_eef_position_error_m": 0.01584653108616054,
+      "rms_eef_position_error_m": 0.011193327555653637,
+      "max_eef_rotation_error_rad": 0.00558305893025192,
+      "max_joint_position_error_rad": 0.05114191928985923,
+      "pass": false
+    },
+    {
+      "hold": "zero_delta",
+      "reference_tick_ms": 2,
+      "candidate_tick_ms": 50,
+      "max_eef_position_error_m": 0.08665251731564588,
+      "rms_eef_position_error_m": 0.06125447124579674,
+      "max_eef_rotation_error_rad": 0.03385392558300217,
+      "max_joint_position_error_rad": 0.2966244654782104,
+      "pass": false
+    }
+  ],
+  "runs": [
+    {
+      "tick_ms": 2,
+      "hold": "hold_target",
+      "initial_state_sha256": "5a8f40221c0b59dfaa1061b36a49d4b10b0b47ffb82a1ac0b10080a2aa466ec4",
+      "policy_actions": 21,
+      "sample_count": 200
+    },
+    {
+      "tick_ms": 10,
+      "hold": "hold_target",
+      "initial_state_sha256": "5a8f40221c0b59dfaa1061b36a49d4b10b0b47ffb82a1ac0b10080a2aa466ec4",
+      "policy_actions": 21,
+      "sample_count": 200
+    },
+    {
+      "tick_ms": 50,
+      "hold": "hold_target",
+      "initial_state_sha256": "5a8f40221c0b59dfaa1061b36a49d4b10b0b47ffb82a1ac0b10080a2aa466ec4",
+      "policy_actions": 21,
+      "sample_count": 200
+    },
+    {
+      "tick_ms": 2,
+      "hold": "zero_delta",
+      "initial_state_sha256": "5a8f40221c0b59dfaa1061b36a49d4b10b0b47ffb82a1ac0b10080a2aa466ec4",
+      "policy_actions": 21,
+      "sample_count": 200
+    },
+    {
+      "tick_ms": 10,
+      "hold": "zero_delta",
+      "initial_state_sha256": "5a8f40221c0b59dfaa1061b36a49d4b10b0b47ffb82a1ac0b10080a2aa466ec4",
+      "policy_actions": 21,
+      "sample_count": 200
+    },
+    {
+      "tick_ms": 50,
+      "hold": "zero_delta",
+      "initial_state_sha256": "5a8f40221c0b59dfaa1061b36a49d4b10b0b47ffb82a1ac0b10080a2aa466ec4",
+      "policy_actions": 21,
+      "sample_count": 200
+    }
+  ],
+  "trajectory_sha256": "d7552f2e3678537c530ba35b9f16ffc5cb507a16f841ec2474caca6cc56b81ed"
+}

@@ -69,7 +69,7 @@ class FakeMeasuredWorker:
 def run_fake(*, delay=0, sensor_latency_ms=2., mode='sync', budget=5,
              done_after=1000, inf_delay=.065, observation_mode='all_ticks',
              env_instance=None, horizon_policy='extend',
-             control_period_ms=100.):
+             control_period_ms=100., prefetch_timing='boundary_before_dispatch'):
     libero_utils = types.ModuleType('experiments.robot.libero.libero_utils')
     libero_utils.get_libero_dummy_action = lambda _family: [0]*7
     libero_utils.get_libero_image = lambda _obs: np.zeros((4,4,3), dtype='uint8')
@@ -88,7 +88,7 @@ def run_fake(*, delay=0, sensor_latency_ms=2., mode='sync', budget=5,
             period_ms=control_period_ms, mode=mode, overlap=.25,
             chunk_size=8, hold_between='zero_delta', hold_stall='zero_delta',
             sensor_latency_ms=sensor_latency_ms, extra_transport_ms=0,
-            env_horizon_policy=horizon_policy)
+            env_horizon_policy=horizon_policy, prefetch_timing=prefetch_timing)
         env = env_instance if env_instance is not None else FakeEnv(delay, done_after)
         with tempfile.TemporaryDirectory() as td:
             results = module.run_episode_virtual(env, np.zeros(2), 'task',
@@ -99,6 +99,57 @@ def run_fake(*, delay=0, sensor_latency_ms=2., mode='sync', budget=5,
 
 
 class TestVirtualController(unittest.TestCase):
+    def test_native_boundary_camera_is_sampled_before_request(self):
+        from beyond_eval.tests.test_camera_controller_integration import Env
+        env = Env()
+        env.model_timestep = .002
+        _, result, requests, _ = run_fake(env_instance=env, mode='async',
+                                        budget=20, inf_delay=0, control_period_ms=8.,
+                                        observation_mode='native_on_request')
+        self.assertGreater(len(requests), 1)
+        self.assertEqual(result['camera_refresh_calls'], len(requests) - 1)
+        self.assertGreater(env.real_renders, 2)
+
+    def test_v2_receipt_install_and_first_action_pass_offline_audit(self):
+        import csv
+        import json
+        from beyond_eval.verify_virtual_timing import check
+        _, result, requests, actions = run_fake(mode='async', budget=20, inf_delay=.01)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'configuration.json').write_text(json.dumps(
+                dict(timeline='virtual_event', control_semantics_version=2)))
+            for filename, records in [('episodes.csv', [result]),
+                                      ('inference_requests.csv', requests),
+                                      ('action_trace.csv', actions)]:
+                records = [dict(task_id=0, trial=0, **r) for r in records]
+                with (root / filename).open('w', newline='') as file:
+                    writer = csv.DictWriter(file, fieldnames=list(records[0]))
+                    writer.writeheader()
+                    writer.writerows(records)
+            audit = check(root)
+        self.assertTrue(audit['pass'], audit['issues'])
+
+    def test_boundary_prefetch_gives_exactly_m_control_periods(self):
+        for period in (100., 200.):
+            with self.subTest(period=period):
+                _, _, requests, trace = run_fake(mode='async', budget=20,
+                                                 inf_delay=.01, control_period_ms=period)
+                request = requests[1]
+                first = next(a for a in trace if a['request_id'] == request['request_id'])
+                self.assertEqual(request['queued_actions_at_request'], 2)
+                self.assertAlmostEqual(first['sim_time_s'] - request['virtual_request_sim_s'],
+                                       2 * period / 1000)
+                self.assertLess(request['virtual_received_sim_s'], request['virtual_actual_install_sim_s'])
+                self.assertEqual(request['virtual_actual_install_sim_s'], first['sim_time_s'])
+
+    def test_legacy_timing_is_explicit_and_retains_extra_slot(self):
+        _, _, requests, trace = run_fake(mode='async', budget=20, inf_delay=.01,
+                                         control_period_ms=200., prefetch_timing='legacy_after_step')
+        request = requests[1]
+        first = next(a for a in trace if a['request_id'] == request['request_id'])
+        self.assertAlmostEqual(first['sim_time_s'] - request['virtual_request_sim_s'], .55)
+
     def test_mujoco_host_delay_does_not_advance_virtual_time(self):
         fast_env, fast, f_requests, f_trace = run_fake(delay=0)
         slow_env, slow, s_requests, s_trace = run_fake(delay=.009)

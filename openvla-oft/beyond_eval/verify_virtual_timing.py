@@ -77,6 +77,11 @@ def check(directory: Path) -> dict:
             issues.append(f'{key}: invalid virtual inference overlap duration')
         if value(episode,'host_wall_sec') <= 0 or value(episode,'physics_compute_wall_sec') < 0:
             issues.append(f'{key}: invalid host compute time')
+    first_policy = {}
+    for a in actions:
+        if a['source'] == 'policy':
+            k = (a['task_id'], a['trial'], a['request_id'])
+            first_policy[k] = min(first_policy.get(k, float('inf')), value(a, 'virtual_action_apply_s'))
     for pred in predictions:
         key = (pred['task_id'],pred['trial'])
         request_id = pred['request_id']
@@ -97,14 +102,25 @@ def check(directory: Path) -> dict:
             issues.append(f'{key}: pipeline completion mismatch {request_id}')
         if abs(value(pred,'virtual_observation_to_ready_ms') - (ready-sample)*1000) > .001:
             issues.append(f'{key}: RTT mismatch {request_id}')
-        installed = pred.get('virtual_actual_install_sim_s','')
-        if installed != '':
-            # Results might become ready halfway through a simulated tick,
-            # and install on the NEXT tick boundary.
-            tick = value(by_episode[key],'physics_step_ms') / 1000
-            lag = float(installed) - ready
+        is_v2 = cfg.get('control_semantics_version', 1) >= 2
+        received = pred.get('virtual_received_sim_s' if is_v2 else 'virtual_actual_install_sim_s', '')
+        if received != '':
+            tick = value(by_episode[key], 'physics_step_ms') / 1000
+            lag = float(received) - ready
             if lag < -1e-7 or lag > tick + 1e-6:
-                issues.append(f'{key}: installation before ready or > one tick late {request_id}')
+                issues.append(f'{key}: receipt before ready or > one tick late {request_id}')
+        if is_v2:
+            installed = pred.get('virtual_actual_install_sim_s', '')
+            first = pred.get('virtual_first_action_sim_s', '')
+            if installed != '' and (received == '' or float(installed) < float(received) - 1e-7):
+                issues.append(f'{key}: install before receipt {request_id}')
+            actual_first = first_policy.get((*key, request_id))
+            policy_times = [actual_first] if actual_first is not None else []
+            if policy_times:
+                if first == '' or abs(float(first) - min(policy_times)) > 1e-7:
+                    issues.append(f'{key}: first action timestamp mismatch {request_id}')
+                if installed == '' or float(installed) > min(policy_times) + 1e-7:
+                    issues.append(f'{key}: action before actual install {request_id}')
     for action in actions:
         key = (action['task_id'],action['trial'])
         by_action[key].append(action)

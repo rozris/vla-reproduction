@@ -5,9 +5,14 @@ import csv
 import json
 import os
 from pathlib import Path
+
 import statistics
 import sys
 import time
+
+# Direct script execution starts sys.path at tools/, not the repository root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from beyond_eval.metrics import successful_task_mean, summarize_episodes
 
 from run_multisuite_night import (SUITES, OVERLAPS, say, done, requirement,
                                   evaluate, wait_for_idle, csv_rows, overlap_name,
@@ -94,8 +99,8 @@ def main():
             subset=[r for r in rows if r['suite']==suite and r['overlap']==overlap]
             success=[r for r in subset if str(r['success']).lower() in ('true','1')]
             summary.append({'suite':suite,'overlap':overlap,'episodes':len(subset),
-                            'successes':len(success),'success_rate_pct':100*len(success)/len(subset),
-                            'avg_virtual_success_sec':statistics.fmean(float(r['virtual_task_sec']) for r in success) if success else '',
+                            'successes':len(success),'success_rate_pct':summarize_episodes(subset)["success_rate_task_equal_pct"],
+                            'avg_virtual_success_sec':successful_task_mean(subset, "virtual_task_sec"),
                             'reused_episodes':sum(r['source']=='reuse_30' for r in subset)})
     save_csv(root/'pilot_summary.csv',summary)
     say('ALL DONE: '+str(root/'pilot_summary.csv'))

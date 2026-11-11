@@ -21,6 +21,7 @@ import numpy as np
 from experiments.robot.libero.libero_utils import get_libero_dummy_action, get_libero_image
 from experiments.robot.libero.run_libero_eval import prepare_observation, process_action
 
+from .actuation import step_with_hold
 from .action_queue import ActionQueue
 from .episode_horizon import managed_episode_horizon
 from .observation_sampling import CameraSampler
@@ -61,10 +62,16 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
     validate_positive('sensor latency', float(settings.sensor_latency_ms), allow_zero=True)
     validate_positive('extra transport', float(settings.extra_transport_ms), allow_zero=True)
 
+    prefetch_timing = getattr(settings, 'prefetch_timing', 'boundary_before_dispatch')
+    if prefetch_timing not in ('boundary_before_dispatch', 'legacy_after_step'):
+        raise ValueError('Unknown prefetch_timing')
     env.reset()
     obs = env.set_init_state(initial_state)
-    for _ in range(settings.stabilize_steps):
-        obs, _, done, _ = env.step(get_libero_dummy_action(cfg.model_family))
+    for i in range(settings.stabilize_steps):
+        # Under target-hold semantics, warmup must not introduce a new
+        # zero-delta target at a rate that depends on environment resolution.
+        warmup_hold = 'hold_target' if i > 0 and settings.hold_between == 'hold_target' else None
+        obs, _, done, _ = step_with_hold(env, get_libero_dummy_action(cfg.model_family), warmup_hold)
         if done:
             raise RuntimeError('Task ended while stabilizing')
 
@@ -100,6 +107,7 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
     lateness_ms: list[float] = []
     staleness_ms: list[float] = []
     zero_between = repeat_between = zero_stall = repeat_stall = 0
+    target_between = target_stall = 0
     policy_actions = stalls = interstitial_holds = physics_steps = 0
     succeeded = False
     termination_reason = 'control_budget' if settings.step_budget == 'control' else 'env_budget'
@@ -150,6 +158,10 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
             'virtual_sensor_available_s': event.available_time_s,
             'virtual_ready_sim_s': event.ready_time_s,
             'virtual_actual_install_sim_s': '',
+            'virtual_received_sim_s': '',
+            'virtual_first_action_sim_s': '',
+            'prefetch_timing': prefetch_timing,
+            'queued_actions_at_request': len(queue.queue),
             'virtual_captured_at_s': sample_sim_s,
             'virtual_inference_pipeline_ms': pipe_ms,
             'virtual_sensor_latency_ms': settings.sensor_latency_ms,
@@ -185,15 +197,33 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
                 virtual_pred = Prediction(pred.actions, event.native_sample_time_s,
                     event.request_time_s, event.request_time_s,
                     event.ready_time_s, pred.request_id)
+                installed_before = queue.chunks_installed
                 queue.complete(virtual_pred)
-                outstanding.record['virtual_actual_install_sim_s'] = t
-                outstanding.record['virtual_install_quantization_ms'] = (t - event.ready_time_s) * 1000.
+                outstanding.record['virtual_received_sim_s'] = t
+                if queue.chunks_installed != installed_before:
+                    outstanding.record['virtual_actual_install_sim_s'] = t
+                outstanding.record['virtual_receipt_quantization_ms'] = (t - event.ready_time_s) * 1000.
                 outstanding = None
 
             if clock.due(t):
+                # At a control boundary the queued count INCLUDES the old
+                # action about to execute. m remaining commands give m periods
+                # until the first new command. Do not test after queue.pop().
+                if prefetch_timing == 'boundary_before_dispatch' and queue.wants_request():
+                    snap = sampler.capture(latest_obs)
+                    refresh_ms.append(snap.refresh_ms)
+                    outstanding = submit_prediction(snap.observation, t, t - native_phase, snap.captured_at)
                 deadline, lateness = clock.pop(t)
+                installed_before = queue.chunks_installed
                 cmd = queue.pop()
+                if cmd.source == 'policy':
+                    record = next(r for r in reversed(requests) if r['request_id'] == cmd.request_id)
+                    if queue.chunks_installed != installed_before:
+                        record['virtual_actual_install_sim_s'] = t
+                    if record['virtual_first_action_sim_s'] == '':
+                        record['virtual_first_action_sim_s'] = t
                 hold_reason = ''
+                active_hold = None
                 if cmd.source == 'policy':
                     raw_action = process_action(cmd.values, cfg.model_family)
                     action = np.asarray(raw_action, dtype=float)
@@ -203,12 +233,14 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
                     staleness_ms.append(age_ms)
                     segment_is_policy = True
                 else:
-                    action = queue.hold(settings.hold_stall).values
+                    active_hold = settings.hold_stall
+                    action = queue.hold('zero_delta' if active_hold == 'hold_target' else active_hold).values
                     stalls += 1
                     hold_reason = 'stall'
                     age_ms = ''
                     segment_is_policy = False
-                    if settings.hold_stall == 'repeat_last': repeat_stall += 1
+                    if active_hold == 'repeat_last': repeat_stall += 1
+                    elif active_hold == 'hold_target': target_stall += 1
                     else: zero_stall += 1
                 wall_dispatch = perf_counter()
                 dispatch_sim_s.append(t)
@@ -226,15 +258,18 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
                         if cmd.source == 'policy' else '',
                     'source': cmd.source,
                     'hold_reason': hold_reason,
+                    'hold_policy': active_hold or '',
                     'deadline_lateness_ms': lateness * 1000.,
                     'missed_slots_before_this_action': 0,
                     'timeline': 'virtual_event',
                     'applied_action': action.tolist(),
                 })
             else:
-                action = queue.hold(settings.hold_between).values
+                active_hold = settings.hold_between
+                action = queue.hold('zero_delta' if active_hold == 'hold_target' else active_hold).values
                 interstitial_holds += 1
-                if settings.hold_between == 'repeat_last': repeat_between += 1
+                if active_hold == 'repeat_last': repeat_between += 1
+                elif active_hold == 'hold_target': target_between += 1
                 else: zero_between += 1
 
             # Exact durations (within control-dt resolution): time in an
@@ -242,13 +277,13 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
             # being played while the next model result is still outstanding.
             if not segment_is_policy:
                 virtual_stall_s += dt
-            # Only async prefetch while a previous chunk still has queued
-            # policy actions counts as inference/action overlap.  In sync,
+            # Include the final old action's entire execution period when
+            # measuring inference/action overlap.  In sync,
             # the worker may be computing while the robot executes a HOLD;
             # that is stall time, not action/inference overlap.  The older
             # segment_is_policy flag remained True across interstitial holds
             # and incorrectly reported ~6 s of overlap in sync episodes.
-            if settings.mode == 'async' and outstanding is not None and queue.queue:
+            if settings.mode == 'async' and outstanding is not None and segment_is_policy:
                 event = outstanding.ready
                 virtual_inference_overlap_s += max(0., min(t + dt, event.ready_time_s)
                                                    - max(t, event.request_time_s))
@@ -256,10 +291,15 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
             # Same native sensor phase as verified by sensor-phase diagnostic.
             # Prefetch uses the observation from the *end* of this step.
             request_after_tick = queue.wants_request()
-            sampler.prepare_step(request_after_tick)
+            # A result can arrive at the next boundary and immediately permit
+            # another request (e.g. p=1). Sample all control boundaries rather
+            # than guessing eligibility before that completion is processed.
+            capture_next = (clock.due(t + dt) if prefetch_timing == 'boundary_before_dispatch'
+                            else request_after_tick)
+            sampler.prepare_step(capture_next)
             step_start = perf_counter()
             try:
-                latest_obs, _, done, _ = env.step(np.asarray(action, dtype=float).tolist())
+                latest_obs, _, done, _ = step_with_hold(env, np.asarray(action, dtype=float).tolist(), active_hold)
             finally:
                 sampler.finish_step()
             step_end = perf_counter()
@@ -280,7 +320,7 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
                 break
             if queue.wants_request() != request_after_tick:
                 raise RuntimeError('Queue changed during env.step')
-            if request_after_tick:
+            if request_after_tick and prefetch_timing == 'legacy_after_step':
                 snap = sampler.capture(latest_obs)
                 refresh_ms.append(snap.refresh_ms)
                 # Sensor sample phase measured at the last physics substep;
@@ -307,6 +347,8 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
         'termination_reason': termination_reason,
         'truncated_by_env_horizon': termination_reason == 'environment_horizon',
         'timeline': 'virtual_event',
+        'prefetch_timing': prefetch_timing,
+        'control_semantics_version': 2,
         'virtual_time_semantics': 'measured_inference_replayed_simulation_compute_excluded',
         'hold_between': settings.hold_between,
         'hold_stall': settings.hold_stall,
@@ -334,6 +376,8 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
         'interstitial_repeat_last_ticks': repeat_between,
         'stall_zero_delta_ticks': zero_stall,
         'stall_repeat_last_ticks': repeat_stall,
+        'interstitial_hold_target_ticks': target_between,
+        'stall_hold_target_ticks': target_stall,
         'physics_steps': physics_steps,
         'simulation_sec': duration_sim,
         'wall_sec': duration_host,

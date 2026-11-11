@@ -57,6 +57,8 @@ class SweepVirtualTests(unittest.TestCase):
     def _argv(self, base: Path, *extra):
         return ['overlap_sweep.py', '--timeline','virtual_event',
                 '--observation-mode','native_on_request','--warmup-inferences','1',
+                '--hold-between','zero_delta','--hold-stall','zero_delta',
+                '--prefetch-timing','legacy_after_step','--env-step-ms','50',
                 '--sensor-latency-ms','2','--no-save-video','--dry-run',
                 '--num-tasks','1','--trials','1','--overlaps','0.1','0.25','0.50',
                 '--calibrate-from-sync-dir',str(base),*extra]

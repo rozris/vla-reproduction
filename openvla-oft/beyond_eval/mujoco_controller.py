@@ -40,6 +40,7 @@ class EpisodeSettings:
     sensor_latency_ms: float = 2.0
     extra_transport_ms: float = 0.0
     env_horizon_policy: str = "extend"
+    prefetch_timing: str = "boundary_before_dispatch"
 
 
 def run_episode(env: Any, initial_state: np.ndarray, task_description: str,
@@ -54,6 +55,8 @@ def run_episode(env: Any, initial_state: np.ndarray, task_description: str,
     if settings.timeline == "virtual_event":
         from .virtual_controller import run_episode_virtual
         return run_episode_virtual(env, initial_state, task_description, cfg, worker, resize_size, settings, video_path)
+    if "hold_target" in (settings.hold_between, settings.hold_stall):
+        raise ValueError("hold_target requires virtual_event; legacy timelines retain their original actuation")
     if settings.step_budget not in ("control", "env"):
         raise ValueError("step_budget must be control or env")
     if settings.period_ms <= 0:

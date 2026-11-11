@@ -22,12 +22,12 @@ import numpy as np
 import torch
 from libero.libero import benchmark
 
-from experiments.robot.libero.libero_utils import get_libero_env
 from experiments.robot.libero.run_libero_eval import (
     GenerateConfig, TASK_MAX_STEPS, initialize_model,
 )
 from experiments.robot.robot_utils import get_image_resize_size, set_seed_everywhere
 
+from .environment import create_libero_env
 from .inference_worker import InferenceWorker
 from .mujoco_controller import EpisodeSettings, run_episode
 from . import sim_settings as defaults
@@ -47,10 +47,12 @@ def options():
                         help="Number of actions retained from each OpenVLA chunk")
     parser.add_argument("--timeline", choices=TIMELINES,
                         default=defaults.TIMELINE, help="Control time and simulator integration policy (ablation)")
-    parser.add_argument("--hold-between", choices=("zero_delta", "repeat_last"),
+    parser.add_argument("--hold-between", choices=("zero_delta", "repeat_last", "hold_target"),
                         default=defaults.HOLD_BETWEEN, help="Command between dispatched actions in continuous modes")
-    parser.add_argument("--hold-stall", choices=("zero_delta", "repeat_last"),
+    parser.add_argument("--hold-stall", choices=("zero_delta", "repeat_last", "hold_target"),
                         default=defaults.HOLD_STALL, help="Command when no queued action is available")
+    parser.add_argument("--prefetch-timing", choices=("boundary_before_dispatch", "legacy_after_step"), default=defaults.PREFETCH_TIMING)
+    parser.add_argument("--env-step-ms", type=float, default=defaults.ENV_STEP_MS, help="Environment tick; must be a multiple of MuJoCo model timestep")
     parser.add_argument("--env-horizon-policy", choices=("extend", "truncate"),
                         default=defaults.ENV_HORIZON_POLICY,
                         help="virtual_event: extend robosuite horizon to satisfy control budget, or truncate at original horizon")
@@ -74,12 +76,20 @@ def options():
     parser.add_argument("--trials", type=int, default=1)
     parser.add_argument("--max-steps", type=int, default=None,
                         help="Max action/control opportunities (default matches upstream suite TASK_MAX_STEPS)")
-    parser.add_argument("--stabilize-steps", type=int, default=defaults.STABILIZE_STEPS)
+    parser.add_argument("--stabilize-steps", type=int, default=None, help="Warmup env ticks; omitted means 500 ms physical time")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--save-video", action=argparse.BooleanOptionalAction, default=defaults.SAVE_VIDEO)
     parser.add_argument("--output-dir", type=Path, default=None)
     args = parser.parse_args()
 
+    if args.timeline != "virtual_event" and "hold_target" in (args.hold_between, args.hold_stall):
+        parser.error("hold_target requires --timeline virtual_event")
+    if not math.isfinite(args.env_step_ms) or args.env_step_ms <= 0:
+        parser.error("--env-step-ms must be finite and positive")
+    if args.stabilize_steps is None:
+        args.stabilize_steps = math.ceil(500.0 / args.env_step_ms)
+    if args.stabilize_steps < 0:
+        parser.error("--stabilize-steps must be nonnegative")
     if not (0 < args.overlap <= 1):
         parser.error("--overlap must be in (0, 1]")
     if not (1 <= args.chunk_size <= 8):
@@ -101,6 +111,8 @@ def options():
             parser.error("--rtt-max-ms requires --mode async and a positive value")
         n = math.ceil(args.chunk_size * args.overlap)
         args.control_period_ms = 1.5 * args.rtt_max_ms / n
+    if args.timeline == "virtual_event" and args.control_period_ms < args.env_step_ms:
+        parser.error("Action period must be >= --env-step-ms")
     if args.suite != "libero_spatial" and "libero-spatial" in args.checkpoint:
         parser.error("Provide a matching --checkpoint for the chosen --suite")
     if args.output_dir is None:
@@ -162,7 +174,8 @@ def main():
         json.dumps({**vars(args), "output_dir": str(args.output_dir),
                     "gpu_name": torch.cuda.get_device_name(0),
                     "reproduction_note": "Stage6: virtual robot-time; measured GPU latency replayed; simulation host time excluded; paper timebase unspecified",
-                    "implementation_stage": "stage7_horizon_safe_20261109"},
+                    "implementation_stage": "closed_loop_semantics_v2",
+                    "control_semantics_version": 2, "model_load_in_4bit": cfg.load_in_4bit},
                    indent=2, ensure_ascii=False),
         encoding="utf-8"
     )
@@ -179,7 +192,7 @@ def main():
             initial_states = suite.get_task_init_states(task_id)
             if args.trials > len(initial_states):
                 raise ValueError(f"task={task_id}: only {len(initial_states)} initial states available")
-            env, task_description = get_libero_env(task, cfg.model_family, resolution=cfg.env_img_res)
+            env, task_description = create_libero_env(task, resolution=cfg.env_img_res, env_step_ms=args.env_step_ms)
             try:
                 for trial_id in range(args.trials):
                     print(f"\nTask {task_id+1}/{suite.n_tasks}, trial {trial_id+1}/{args.trials}: {task_description}",
@@ -199,6 +212,7 @@ def main():
                         sensor_latency_ms=args.sensor_latency_ms,
                         extra_transport_ms=args.extra_transport_ms,
                         env_horizon_policy=args.env_horizon_policy,
+                        prefetch_timing=args.prefetch_timing,
                     )
                     result, requests, actions = run_episode(
                         env, initial_states[trial_id], task_description,
