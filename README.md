@@ -2,6 +2,7 @@
 
 OpenVLA-OFTとLIBEROを用い、Beyond LLM Serving (arXiv:2610.05062v2) §5の閉ループ動作を検証する研究用実装です。
 
+- [4モデル切替・H100サーバ準備](openvla-oft/docs/reproduction/MULTI_MODEL_SERVER_JA.md)
 - [実行入口・新しい制御仕様](openvla-oft/README.md)
 - [時間・保持方式の契約と検証手順](openvla-oft/docs/reproduction/CONTROL_CONTRACT_V2_JA.md)
 - [既存結果の再集計](openvla-oft/docs/reproduction/validation_v2/recalculated/README.md)

@@ -129,6 +129,8 @@ def load_run(path: Path, rtt_calib=None):
     robot_by_task = {k:statistics.mean(v) for k,v in successful_robot_by_task.items()}
     return dict(
         dir=str(path), mode=cfg["mode"], overlap=p, timeline=timeline,
+        model=cfg.get("model", "openvla_oft"),
+        policy_contract_sha256=(cfg.get("policy_metadata") or {}).get("contract_sha256"),
         prefetch_timing=cfg.get("prefetch_timing", "legacy_after_step"),
         env_step_ms=cfg.get("env_step_ms", 50.0),
         robot_timebase="virtual" if timeline == "virtual_event" else "wall",
@@ -175,7 +177,7 @@ def evaluate(paths: list[Path], calibration_dir: Path | None, min_trials: int, p
     runs = [load_run(p, calib) for p in paths]
     groups = {(r["suite"],r["checkpoint"],r["timeline"],r["hold_between"],r["hold_stall"],r["step_budget"],
                r["observation_mode"],r["warmup_inferences"],r["seed"],r["max_steps"],
-               r["stabilize_steps"],r["chunk_size"],r["gpu_name"],r["prefetch_timing"],r["env_step_ms"],tuple(r["task_ids"])) for r in runs}
+               r["stabilize_steps"],r["chunk_size"],r["gpu_name"],r["prefetch_timing"],r["env_step_ms"],r["model"],r["policy_contract_sha256"],tuple(r["task_ids"])) for r in runs}
     issues = []
     if not all(r["mode"] == "async" for r in runs):
         issues.append("Compare async sweep results only; sync runs belong to calibration")
@@ -192,14 +194,20 @@ def evaluate(paths: list[Path], calibration_dir: Path | None, min_trials: int, p
         baseline_cfg = json.loads((calibration_dir / "configuration.json").read_text(encoding="utf-8"))
         for r in runs:
             for name in ("suite", "checkpoint", "timeline", "hold_between", "hold_stall", "step_budget",
-                         "observation_mode", "warmup_inferences", "seed", "stabilize_steps", "chunk_size", "gpu_name", "prefetch_timing", "env_step_ms"):
+                         "observation_mode", "warmup_inferences", "seed", "stabilize_steps", "chunk_size", "gpu_name", "prefetch_timing", "env_step_ms", "model"):
                 old = baseline_cfg.get(name)
                 if name == "observation_mode": old = baseline_cfg.get(name, "all_ticks")
                 if name == "warmup_inferences": old = baseline_cfg.get(name, 0)
                 if name == "prefetch_timing": old = baseline_cfg.get(name, "legacy_after_step")
                 if name == "env_step_ms": old = baseline_cfg.get(name, 50.0)
+                if name == "model": old = baseline_cfg.get(name, "openvla_oft")
                 if old != r.get(name):
                     issues.append(f"{r['dir']}: sync baseline mismatch in {name}: {old!r} != {r.get(name)!r}")
+    if calib:
+        baseline_hash = (baseline_cfg.get("policy_metadata") or {}).get("contract_sha256")
+        for r in runs:
+            if r["policy_contract_sha256"] != baseline_hash:
+                issues.append(f"{r['dir']}: policy contract differs from synchronous calibration")
     for r in runs:
         if r["min_trials_per_task"] < min_trials:
             issues.append(f"{r['dir']}: {r['min_trials_per_task']} trials/task < target {min_trials}")
@@ -241,8 +249,9 @@ def evaluate(paths: list[Path], calibration_dir: Path | None, min_trials: int, p
         else:
             trend["task_equal_successful_staleness_non_decreasing"] = None
     issues.append("Paper does not specify full MuJoCo inter-action stepping/holding; exact temporal fidelity cannot be established from manuscript alone")
-    issues.append("Local inference ThreadPoolExecutor does not reproduce published WebSocket RTT / node separation")
-    issues.append("RTX 4070 SUPER, 4-bit weights and no confirmed max-autotune compilation differ from paper's RTX 4090 setting")
+    if any(r["policy_contract_sha256"] is None for r in runs):
+        issues.append("Local inference results exclude published WebSocket RTT / node separation")
+    issues.append("Confirm recorded GPU, model precision and compilation against the paper; remote metadata does not establish paper-equivalent performance")
     return {
         "scope": "Section 5 closed-loop behavioral reproduction on fixed local hardware (not full 43,200-episode cross-model/platform reproduction)",
         "calibration":calib.as_json() if calib else None,

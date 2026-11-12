@@ -19,23 +19,20 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-import torch
-from libero.libero import benchmark
-
-from experiments.robot.libero.run_libero_eval import (
-    GenerateConfig, TASK_MAX_STEPS, initialize_model,
-)
-from experiments.robot.robot_utils import get_image_resize_size, set_seed_everywhere
+from types import SimpleNamespace
+from .serving.registry import MODELS, default_checkpoint
 
 from .environment import create_libero_env
-from .inference_worker import InferenceWorker
 from .mujoco_controller import EpisodeSettings, run_episode
 from . import sim_settings as defaults
 from .timebase import TIMELINES
 
 
-def options():
+def options(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    parser.add_argument("--model", choices=tuple(MODELS), default="openvla_oft")
+    parser.add_argument("--policy-url", help="Common WebSocket policy server; required for non-OpenVLA models")
+    parser.add_argument("--policy-timeout-s", type=float, default=180.)
     parser.add_argument("--mode", choices=("sync", "async"), default="sync")
     parser.add_argument("--overlap", type=float, default=0.10,
                         help="Fraction of an action chunk left when async prefetch starts; e.g. 0.10")
@@ -43,8 +40,8 @@ def options():
                         help="Action dispatch period. MuJoCo physics still runs at env.control_timestep")
     parser.add_argument("--rtt-max-ms", type=float, default=None,
                         help="Override period with paper Eq.5: 1.5*RTTmax/ceil(chunk_size*overlap). Only valid for async")
-    parser.add_argument("--chunk-size", type=int, default=8,
-                        help="Number of actions retained from each OpenVLA chunk")
+    parser.add_argument("--chunk-size", type=int, default=None,
+                        help="Executed chunk length; defaults to 8/16/10/16 for OFT/GR00T/pi05/Cosmos")
     parser.add_argument("--timeline", choices=TIMELINES,
                         default=defaults.TIMELINE, help="Control time and simulator integration policy (ablation)")
     parser.add_argument("--hold-between", choices=("zero_delta", "repeat_last", "hold_target"),
@@ -69,7 +66,7 @@ def options():
     parser.add_argument("--suite", choices=("libero_spatial", "libero_object", "libero_goal", "libero_10"),
                         default="libero_spatial")
     parser.add_argument("--checkpoint", type=str,
-                        default="moojink/openvla-7b-oft-finetuned-libero-spatial")
+                        default=None)
     parser.add_argument("--task-id", type=int, default=None,
                         help="Evaluate exactly this zero-based task ID instead of first --num-tasks")
     parser.add_argument("--num-tasks", type=int, default=10)
@@ -80,7 +77,19 @@ def options():
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--save-video", action=argparse.BooleanOptionalAction, default=defaults.SAVE_VIDEO)
     parser.add_argument("--output-dir", type=Path, default=None)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.model != "openvla_oft" and not args.policy_url:
+        parser.error("Non-OpenVLA models require --policy-url; launch the corresponding model server")
+    native_chunk = MODELS[args.model].chunk_size
+    if args.chunk_size is None: args.chunk_size = native_chunk
+    if args.policy_url and args.chunk_size != native_chunk:
+        parser.error("Remote benchmark uses the declared full chunk size; truncation must be a separately configured experiment")
+    if args.policy_url and args.timeline != "virtual_event":
+        parser.error("Remote policies currently require --timeline virtual_event")
+    if args.policy_url is None and args.checkpoint is None:
+        args.checkpoint = default_checkpoint(args.model, args.suite)
+    if not math.isfinite(args.policy_timeout_s) or args.policy_timeout_s <= 0:
+        parser.error("--policy-timeout-s must be finite and positive")
 
     if args.timeline != "virtual_event" and "hold_target" in (args.hold_between, args.hold_stall):
         parser.error("hold_target requires --timeline virtual_event")
@@ -92,8 +101,8 @@ def options():
         parser.error("--stabilize-steps must be nonnegative")
     if not (0 < args.overlap <= 1):
         parser.error("--overlap must be in (0, 1]")
-    if not (1 <= args.chunk_size <= 8):
-        parser.error("--chunk-size must be in [1, 8] for this checkpoint")
+    if not (1 <= args.chunk_size <= native_chunk):
+        parser.error(f"--chunk-size must be in [1, {native_chunk}] for {args.model}")
     if args.control_period_ms <= 0 or args.num_tasks <= 0 or args.trials <= 0:
         parser.error("--control-period-ms, --num-tasks and --trials must be positive")
     if args.sensor_latency_ms < 0 or args.extra_transport_ms < 0 or not math.isfinite(args.sensor_latency_ms) or not math.isfinite(args.extra_transport_ms):
@@ -113,7 +122,7 @@ def options():
         args.control_period_ms = 1.5 * args.rtt_max_ms / n
     if args.timeline == "virtual_event" and args.control_period_ms < args.env_step_ms:
         parser.error("Action period must be >= --env-step-ms")
-    if args.suite != "libero_spatial" and "libero-spatial" in args.checkpoint:
+    if args.suite != "libero_spatial" and args.checkpoint and "libero-spatial" in args.checkpoint:
         parser.error("Provide a matching --checkpoint for the chosen --suite")
     if args.output_dir is None:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -132,39 +141,54 @@ def write_csv(filename: Path, records: list[dict]) -> None:
 
 def main():
     args = options()
+    if args.output_dir.exists() and any(args.output_dir.iterdir()):
+        raise FileExistsError(f"Use a new empty output directory: {args.output_dir}")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     print("\n=== Beyond-style timed LIBERO research prototype ===", flush=True)
     print("mode:", args.mode, "overlap:", args.overlap,
           "period:", round(args.control_period_ms, 2), "ms", flush=True)
-    print("NOTE: local inference thread; RTT excludes WebSocket transport.")
+    print("RTT includes WebSocket transport" if args.policy_url else "Local RTT excludes WebSocket transport")
     if args.timeline == "virtual_event":
         print("VIRTUAL EVENT: inference is measured while virtual physics is frozen, then replayed causally; not true GPU/physics concurrency")
     print("TIMELINE:", args.timeline, "holds:", args.hold_between, args.hold_stall,
           "budget:", args.step_budget, "observation_mode:", args.observation_mode)
     if args.timeline == "wall_action_only":
         print("WARNING: virtual MuJoCo time does not advance between action dispatches.")
-    if not torch.cuda.is_available():
-        raise RuntimeError("CUDA GPU unavailable")
-    print("GPU:", torch.cuda.get_device_name(0))
-    set_seed_everywhere(args.seed)
-
-    cfg = GenerateConfig(
-        pretrained_checkpoint=args.checkpoint,
-        task_suite_name=args.suite,
-        num_trials_per_task=args.trials,
-        use_l1_regression=True, use_diffusion=False, use_film=False,
-        num_images_in_input=2, use_proprio=True,
-        load_in_8bit=False, load_in_4bit=True,
-        center_crop=True, num_open_loop_steps=args.chunk_size,
-        num_steps_wait=args.stabilize_steps,
-        seed=args.seed,
-    )
-    print("Loading policy...", flush=True)
-    model, action_head, proprio_projector, noisy_action_projector, processor = initialize_model(cfg)
-    for net in (model, action_head, proprio_projector, noisy_action_projector):
-        if net is not None:
-            net.eval()
-    resize_size = get_image_resize_size(cfg)
+    import random
+    from libero.libero import benchmark
+    TASK_MAX_STEPS = {'libero_spatial': 220, 'libero_object': 280, 'libero_goal': 300, 'libero_10': 520}
+    policy_metadata = None
+    if args.policy_url:
+        from .serving.client import RemoteInferenceWorker
+        worker = RemoteInferenceWorker(args.policy_url, args.model, args.suite, args.policy_timeout_s)
+        policy_metadata = worker.metadata
+        if args.checkpoint is not None and args.checkpoint != policy_metadata['checkpoint']:
+            worker.close()
+            raise ValueError('Expected checkpoint differs from policy server metadata')
+        args.checkpoint = policy_metadata['checkpoint']
+        cfg = SimpleNamespace(model_family='remote_libero', env_img_res=256)
+        resize_size = 256  # Raw images sent unchanged; all transforms are model-side.
+        gpu_name = policy_metadata['device']
+        random.seed(args.seed); np.random.seed(args.seed)
+    else:
+        import torch
+        from experiments.robot.libero.run_libero_eval import GenerateConfig, initialize_model
+        from experiments.robot.robot_utils import get_image_resize_size, set_seed_everywhere
+        from .inference_worker import InferenceWorker
+        if not torch.cuda.is_available(): raise RuntimeError('CUDA GPU unavailable')
+        gpu_name = torch.cuda.get_device_name(0)
+        set_seed_everywhere(args.seed)
+        cfg = GenerateConfig(pretrained_checkpoint=args.checkpoint, task_suite_name=args.suite,
+            num_trials_per_task=args.trials, use_l1_regression=True, use_diffusion=False,
+            use_film=False, num_images_in_input=2, use_proprio=True, load_in_8bit=False,
+            load_in_4bit=True, center_crop=True, num_open_loop_steps=args.chunk_size,
+            num_steps_wait=args.stabilize_steps, seed=args.seed)
+        model, action_head, proprio_projector, noisy_action_projector, processor = initialize_model(cfg)
+        for net in (model, action_head, proprio_projector, noisy_action_projector):
+            if net is not None: net.eval()
+        resize_size = get_image_resize_size(cfg)
+        worker = InferenceWorker(cfg, model, processor, action_head, proprio_projector, noisy_action_projector)
+    print('Policy GPU:', gpu_name, 'model:', args.model)
     suite = benchmark.get_benchmark_dict()[args.suite]()
     task_ids = [args.task_id] if args.task_id is not None else list(range(min(args.num_tasks, suite.n_tasks)))
     if any(task_id < 0 or task_id >= suite.n_tasks for task_id in task_ids):
@@ -172,10 +196,10 @@ def main():
 
     (args.output_dir / "configuration.json").write_text(
         json.dumps({**vars(args), "output_dir": str(args.output_dir),
-                    "gpu_name": torch.cuda.get_device_name(0),
+                    "gpu_name": gpu_name, "policy_metadata": policy_metadata,
                     "reproduction_note": "Stage6: virtual robot-time; measured GPU latency replayed; simulation host time excluded; paper timebase unspecified",
                     "implementation_stage": "closed_loop_semantics_v2",
-                    "control_semantics_version": 2, "model_load_in_4bit": cfg.load_in_4bit},
+                    "control_semantics_version": 2, "model_load_in_4bit": (policy_metadata["load_in_4bit"] if policy_metadata else cfg.load_in_4bit)},
                    indent=2, ensure_ascii=False),
         encoding="utf-8"
     )
@@ -185,7 +209,6 @@ def main():
     completed = 0
     successes = 0
 
-    worker = InferenceWorker(cfg, model, processor, action_head, proprio_projector, noisy_action_projector)
     try:
         for task_id in task_ids:
             task = suite.get_task(task_id)

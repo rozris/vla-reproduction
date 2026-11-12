@@ -1,4 +1,6 @@
-# Beyond LLM §5: OpenVLA-OFT + LIBERO
+# Beyond LLM §5: VLA + LIBERO
+
+4モデル切替: [H100 / Ubuntu用セットアップと評価手順](docs/reproduction/MULTI_MODEL_SERVER_JA.md)。`--model`と`--policy-url`でGR00T N1.6、π0.5、OpenVLA-OFT、Cosmos-Policyを選択できます。実モデルのGPU検証は別途必要です。
 
 現在の入口は`python -m beyond_eval.run_benchmark`です。旧Stageノートは過去の条件を説明しており、現行仕様は[CONTROL_CONTRACT_V2_JA.md](docs/reproduction/CONTROL_CONTRACT_V2_JA.md)を参照してください。
 

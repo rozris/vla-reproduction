@@ -18,8 +18,7 @@ from typing import Any
 import imageio.v2 as imageio
 import numpy as np
 
-from experiments.robot.libero.libero_utils import get_libero_dummy_action, get_libero_image
-from experiments.robot.libero.run_libero_eval import prepare_observation, process_action
+from .controller_io import get_libero_dummy_action, get_libero_image, prepare_observation, process_action
 
 from .actuation import step_with_hold
 from .action_queue import ActionQueue
@@ -87,7 +86,7 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
 
     # This warmup does NOT advance virtual time and is excluded from RTT.
     for _ in range(settings.warmup_inferences):
-        item, _ = prepare_observation(obs, resize_size)
+        item, _ = prepare_observation(obs, resize_size, cfg)
         worker.submit(item, task_description, perf_counter()).result()
 
     sampler = CameraSampler(env, obs, settings.observation_mode)
@@ -128,7 +127,7 @@ def _run_episode_virtual_impl(env: Any, initial_state: np.ndarray,
             raise RuntimeError('Requested inference while action queue is not eligible')
         queue.mark_requested()
         prep_start = perf_counter()
-        item, _ = prepare_observation(observation, resize_size)
+        item, _ = prepare_observation(observation, resize_size, cfg)
         prep_done = perf_counter()
         pred = worker.submit(item, task_description, capture_host_s).result()
         finished_host = perf_counter()

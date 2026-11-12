@@ -11,11 +11,9 @@ from typing import Any
 import imageio.v2 as imageio
 import numpy as np
 
-from experiments.robot.libero.libero_utils import get_libero_dummy_action, get_libero_image
-from experiments.robot.libero.run_libero_eval import prepare_observation, process_action
+from .controller_io import get_libero_dummy_action, get_libero_image, prepare_observation, process_action
 
 from .action_queue import ActionQueue
-from .inference_worker import InferenceWorker
 from .policy_types import Prediction
 from .timebase import DispatchClock, validate_options
 from .observation_sampling import CameraSampler
@@ -44,7 +42,7 @@ class EpisodeSettings:
 
 
 def run_episode(env: Any, initial_state: np.ndarray, task_description: str,
-                cfg: Any, worker: InferenceWorker, resize_size: int,
+                cfg: Any, worker: Any, resize_size: int,
                 settings: EpisodeSettings, video_path: Path) -> tuple[dict, list[dict], list[dict]]:
     """Run one LIBERO episode with explicit counterfactual timing semantics.
 
@@ -110,7 +108,7 @@ def run_episode(env: Any, initial_state: np.ndarray, task_description: str,
     # Prewarm only on an already-reset, stabilized observation. The robot does
     # not move and prewarm is excluded from episode timing / RTT calibration.
     for _ in range(settings.warmup_inferences):
-        worker.submit(prepare_observation(obs, resize_size)[0], task_description, perf_counter()).result()
+        worker.submit(prepare_observation(obs, resize_size, cfg)[0], task_description, perf_counter()).result()
     # The sampling policy is enabled only after stabilization, and restored
     # before the next episode's reset (robosuite can reuse the environment).
     camera_sampler = CameraSampler(env, obs, settings.observation_mode)
@@ -126,7 +124,7 @@ def run_episode(env: Any, initial_state: np.ndarray, task_description: str,
     # will continue receiving no-op commands at its fixed physics frequency.
     captured_at = perf_counter()  # initial observation from the stabilization step
     prepare_start = perf_counter()
-    observation, _ = prepare_observation(obs, resize_size)
+    observation, _ = prepare_observation(obs, resize_size, cfg)
     observation_prepare_durations_ms.append((perf_counter() - prepare_start) * 1000)
     capture_records[captured_at] = {"observation_physics_step": 0, "observation_sim_s": 0.0,
                                     "camera_refresh_ms": 0.0, "observation_mode": settings.observation_mode}
@@ -244,7 +242,7 @@ def run_episode(env: Any, initial_state: np.ndarray, task_description: str,
                 captured_at = snapshot.captured_at
                 refresh_durations_ms.append(snapshot.refresh_ms)
                 prepare_start = perf_counter()
-                observation, _ = prepare_observation(snapshot.observation, resize_size)
+                observation, _ = prepare_observation(snapshot.observation, resize_size, cfg)
                 observation_prepare_durations_ms.append((perf_counter() - prepare_start) * 1000)
                 capture_records[captured_at] = {
                     "observation_physics_step": physics_step + 1,
