@@ -79,6 +79,7 @@ def load_sync_calibration(directory: str | Path) -> Calibration:
         baseline_dir=str(folder), episode_count=len(episodes),
         request_count=len(requests), rtt_max_ms=fmean(values),
         per_episode_max_ms=values,
-        rtt_measurement=('virtual_sensor_sample_to_prediction_ready_includes_sensor_and_local_pipeline_no_websocket'
+        rtt_measurement=('virtual_sensor_sample_to_prediction_ready_includes_websocket_and_server_pipeline' if config.get('policy_url') else
+                         'virtual_sensor_sample_to_prediction_ready_includes_sensor_and_local_pipeline_no_websocket'
                          if is_virtual else 'local_observation_capture_to_inference_finish_no_websocket'),
     )

@@ -1,0 +1,4 @@
+
+# Machine-specific simulator configuration and environment
+.libero-config/
+.venv-sim/

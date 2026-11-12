@@ -25,6 +25,7 @@ from pathlib import Path
 from beyond_eval.calibration import load_sync_calibration
 from beyond_eval.metrics import successful_task_mean, summarize_episodes
 from beyond_eval import sim_settings as defaults
+from beyond_eval.serving.registry import MODELS, default_checkpoint
 
 EPISODE_NUMERIC_FIELDS = (
     "physics_steps",
@@ -294,6 +295,8 @@ def aggregate_run(run_dir, suite, overlap, num_tasks, trials):
 
 def parse_args():
     ap = argparse.ArgumentParser(description="Run async overlap sweep and write task-level CSV summaries")
+    ap.add_argument("--model", choices=tuple(MODELS), default="openvla_oft")
+    ap.add_argument("--policy-url")
     ap.add_argument("--overlaps", type=float, nargs="+", default=[0.10, 0.25, 0.50, 0.75])
     ap.add_argument("--timeline", choices=("sim_continuous", "wall_continuous", "wall_action_only", "virtual_event"),
                     default=defaults.TIMELINE)
@@ -311,7 +314,7 @@ def parse_args():
                     help="Extra virtual response transport latency in ms")
     ap.add_argument("--stabilize-steps", type=int, default=None, help="Omitted means 500 ms physical stabilization")
     ap.add_argument("--suite", default="libero_spatial")
-    ap.add_argument("--checkpoint", default="moojink/openvla-7b-oft-finetuned-libero-spatial",
+    ap.add_argument("--checkpoint", default=None,
                     help="OpenVLA-OFT LIBERO checkpoint matching suite")
     ap.add_argument("--num-tasks", type=int, default=10)
     ap.add_argument("--trials", type=int, default=10)
@@ -337,6 +340,25 @@ def parse_args():
 
 def main():
     args = parse_args()
+    if args.model != 'openvla_oft' and not args.policy_url:
+        raise ValueError('Non-OpenVLA models require --policy-url')
+    native_chunk = MODELS[args.model].chunk_size
+    current_policy_metadata = None
+    if args.policy_url and not args.collect_only:
+        if args.dry_run and args.calibrate_from_sync_dir:
+            current_policy_metadata = json.loads((args.calibrate_from_sync_dir / 'configuration.json').read_text()).get('policy_metadata')
+        else:
+            from beyond_eval.serving.client import RemoteInferenceWorker
+            worker = RemoteInferenceWorker(args.policy_url, args.model, args.suite)
+            current_policy_metadata = worker.metadata
+            worker.close()
+        if not current_policy_metadata:
+            raise ValueError('Missing policy server metadata in remote calibration')
+        if args.checkpoint is not None and args.checkpoint != current_policy_metadata['checkpoint']:
+            raise ValueError('Expected checkpoint differs from server metadata')
+        args.checkpoint = current_policy_metadata['checkpoint']
+    if args.checkpoint is None:
+        args.checkpoint = default_checkpoint(args.model, args.suite)
     if not math.isfinite(args.env_step_ms) or args.env_step_ms <= 0:
         raise ValueError("--env-step-ms must be finite and positive")
     if args.stabilize_steps is None:
@@ -381,9 +403,9 @@ def main():
         base_cfg = json.loads((args.calibrate_from_sync_dir / "configuration.json").read_text(encoding="utf-8"))
         for key in ("timeline", "hold_between", "hold_stall", "step_budget",
                     "observation_mode", "env_horizon_policy", "warmup_inferences", "sensor_latency_ms",
-                    "extra_transport_ms", "stabilize_steps", "max_steps", "seed", "suite", "checkpoint", "prefetch_timing", "env_step_ms"):
+                    "extra_transport_ms", "stabilize_steps", "max_steps", "seed", "suite", "checkpoint", "prefetch_timing", "env_step_ms", "model"):
 
-            legacy_defaults = {"timeline": "sim_continuous", "hold_between": "zero_delta", "hold_stall": "zero_delta", "step_budget": "control", "observation_mode": "all_ticks", "warmup_inferences": 0, "env_horizon_policy": "extend", "prefetch_timing": "legacy_after_step", "env_step_ms": 50.0}
+            legacy_defaults = {"timeline": "sim_continuous", "hold_between": "zero_delta", "hold_stall": "zero_delta", "step_budget": "control", "observation_mode": "all_ticks", "warmup_inferences": 0, "env_horizon_policy": "extend", "prefetch_timing": "legacy_after_step", "env_step_ms": 50.0, "model": "openvla_oft"}
             baseline_value = base_cfg.get(key, legacy_defaults.get(key))
             expected_value = getattr(args, key)
             if key in ("sensor_latency_ms", "extra_transport_ms"):
@@ -393,10 +415,14 @@ def main():
             if not equal:
                 raise ValueError(f"Sync calibration mismatched field {key}: "
                                  f"sync={base_cfg.get(key)} sweep={getattr(args,key)}")
+    if calibration is not None and args.policy_url:
+        baseline_metadata = base_cfg.get('policy_metadata') or {}
+        if baseline_metadata.get('contract_sha256') != current_policy_metadata.get('contract_sha256'):
+            raise ValueError('Model server configuration changed since calibration; recalibrate')
     if calibration is not None and calibration.episode_count < 30:
         print("WARNING: paper uses 30 rollouts per task; calibration based on only "
               f"{calibration.episode_count} episodes.", file=sys.stderr)
-    periods = {o: (calibration.period_ms(o, chunk_size=8, factor=args.calibration_factor)
+    periods = {o: (calibration.period_ms(o, chunk_size=native_chunk, factor=args.calibration_factor)
                    if calibration is not None else args.control_period_ms)
                for o in args.overlaps}
     print("PERIODS:", {f"{o:.2f}": round(p, 3) for o,p in periods.items()}, flush=True)
@@ -432,16 +458,20 @@ def main():
                                      f"existing={old_config['control_period_ms']}, expected={periods[overlap]}")
                 legacy_defaults = {"timeline": "sim_continuous", "hold_between": "zero_delta",
                                    "hold_stall": "zero_delta", "step_budget": "control",
-                                   "observation_mode": "all_ticks", "warmup_inferences": 0, "env_horizon_policy": "extend", "prefetch_timing": "legacy_after_step", "env_step_ms": 50.0}
+                                   "observation_mode": "all_ticks", "warmup_inferences": 0, "env_horizon_policy": "extend", "prefetch_timing": "legacy_after_step", "env_step_ms": 50.0, "model": "openvla_oft"}
                 for key in ("timeline", "hold_between", "hold_stall", "step_budget",
                             "observation_mode", "env_horizon_policy", "warmup_inferences", "sensor_latency_ms",
-                            "extra_transport_ms", "stabilize_steps", "max_steps", "seed", "suite", "checkpoint", "prefetch_timing", "env_step_ms"):
+                            "extra_transport_ms", "stabilize_steps", "max_steps", "seed", "suite", "checkpoint", "prefetch_timing", "env_step_ms", "model"):
                     if old_config.get(key, legacy_defaults.get(key)) != getattr(args, key):
                         raise ValueError(f"Resume config mismatch for {key} at overlap={overlap}")
+                if args.policy_url and (old_config.get('policy_metadata') or {}).get('contract_sha256') != current_policy_metadata.get('contract_sha256'):
+                    raise ValueError('Resume would mix policy server configurations')
                 print(f"SKIP completed: overlap={overlap:.2f}", flush=True)
             else:
                 cmd = [
                     sys.executable, "-m", "beyond_eval.run_benchmark",
+                    "--model", args.model,
+                    *(["--policy-url", args.policy_url] if args.policy_url else []),
                     "--mode", "async", "--overlap", str(overlap),
                     "--suite", args.suite, "--checkpoint", args.checkpoint,
                     "--num-tasks", str(args.num_tasks),
@@ -476,6 +506,8 @@ def main():
 
     manifest = {
         "description": "Async overlap sweep; existing benchmark CSVs preserved",
+        "model": args.model, "policy_url": args.policy_url, "policy_metadata": current_policy_metadata,
+        "chunk_size": native_chunk,
         "suite": args.suite,
         "checkpoint": args.checkpoint,
         "num_tasks": args.num_tasks,

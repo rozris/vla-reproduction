@@ -1,0 +1,61 @@
+{
+  "scope": "Real LIBERO Spatial task0 trial0; 2 seconds, dt10ms, scripted actions via production WebSocket server and CLI; no VLA weights or CUDA evaluation",
+  "reports": [
+    {
+      "model": "openvla_oft",
+      "chunk_size": 8,
+      "audit": {
+        "pass": true,
+        "stats": {
+          "episodes": 1,
+          "inference_requests": 3,
+          "actions": 20
+        },
+        "issues": [],
+        "scope": "Internal clock and causality invariants only; not real-hardware or source-paper equivalence"
+      }
+    },
+    {
+      "model": "gr00t_n16",
+      "chunk_size": 16,
+      "audit": {
+        "pass": true,
+        "stats": {
+          "episodes": 1,
+          "inference_requests": 2,
+          "actions": 20
+        },
+        "issues": [],
+        "scope": "Internal clock and causality invariants only; not real-hardware or source-paper equivalence"
+      }
+    },
+    {
+      "model": "pi05",
+      "chunk_size": 10,
+      "audit": {
+        "pass": true,
+        "stats": {
+          "episodes": 1,
+          "inference_requests": 2,
+          "actions": 20
+        },
+        "issues": [],
+        "scope": "Internal clock and causality invariants only; not real-hardware or source-paper equivalence"
+      }
+    },
+    {
+      "model": "cosmos_policy",
+      "chunk_size": 16,
+      "audit": {
+        "pass": true,
+        "stats": {
+          "episodes": 1,
+          "inference_requests": 2,
+          "actions": 20
+        },
+        "issues": [],
+        "scope": "Internal clock and causality invariants only; not real-hardware or source-paper equivalence"
+      }
+    }
+  ]
+}

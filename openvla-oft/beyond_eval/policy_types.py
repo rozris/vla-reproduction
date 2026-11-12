@@ -12,10 +12,11 @@ class Prediction:
     inference_started_at: float
     finished_at: float
     request_id: int
+    server_inference_ms: float | None = None
 
     @property
     def inference_ms(self) -> float:
-        return 1000.0 * (self.finished_at - self.inference_started_at)
+        return self.server_inference_ms if self.server_inference_ms is not None else 1000.0 * (self.finished_at - self.inference_started_at)
 
     @property
     def turnaround_ms(self) -> float:
