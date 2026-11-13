@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -79,7 +80,8 @@ def main():
                 'lfs': s.lfs} for s in files], snapshot=None)
     print(json.dumps(plan, indent=2, default=lambda obj: vars(obj)), flush=True)
     if not args.download: return
-    if args.max_download_gib <= 0 or args.reserve_free_gib < 0:
+    if (not math.isfinite(args.max_download_gib) or not math.isfinite(args.reserve_free_gib)
+            or args.max_download_gib <= 0 or args.reserve_free_gib < 0):
         p.error('Download budget must be positive; reserve must be nonnegative')
     if total > args.max_download_gib * 1024**3: p.error('Model exceeds explicit download budget')
     args.cache_dir.mkdir(parents=True, exist_ok=True)

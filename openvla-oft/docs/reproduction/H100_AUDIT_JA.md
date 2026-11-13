@@ -45,6 +45,8 @@ WebSocketのRTTはclient/server変換と通信を含む。過去のlocal-thread 
 
 新launcherは既存local evaluatorと同じ `set_seed_everywhere` を呼び、cuDNN deterministic／benchmark設定を合わせる。共通serverの簡略seed設定との差もあるため、TF32等を含む実際の数値設定と起動前hash seedを記録する。完全な決定性は保証しない。
 
+HF IDを直接指定する旧ロード経路と、ローカルviewを指定する経路では、上記のloaderによるコード同期の有無が異なる。model revisionが同じでも実行Pythonコードが同一とは限らない。実行後のconfig／code hashも比較し、未記録の旧結果とのGPU単独比較を避ける。4070側も同じlauncherで再測定するのが確実である。
+
 ## 比較と未解決事項
 
 1. まず **H100 4bit・chunk8** を実行し、その後同一コード／profile／モデルrevisionで4070 SUPERを再測定する。BF16化は別実験にする。

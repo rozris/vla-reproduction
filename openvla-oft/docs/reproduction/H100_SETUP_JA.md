@@ -91,6 +91,8 @@ OSMesaがなければ勝手にaptを実行しない。管理済みライブラ�
 
 manifestは新しいファイル名が必要。転送失敗時は同じrevision/cacheで再実行しHF cacheを再利用する。snapshotは直接ロードせず、launcherが新しい結果dir内に実行用viewを作る。重みはsymlink、loaderが変更するJSON／Pythonはcopyする。トークンをコマンド・結果・Gitに書かない。
 
+ローカルviewでは既存loaderがリポジトリ側のmodel codeを同期するため、HF IDを直接使った過去の経路と実行コードが異なる場合がある。revisionだけでなく実行後code hashも比較し、GPU差の検証では4070側も同じlauncherで再測定する。
+
 ## 5. GPU利用許可後：H100の最小演算
 
 研究室の運用で**利用GPUと時間枠を確保した後だけ**実行。以下の `1` は割り当てられたindexまたはUUIDへ置き換える。2枚占有やGPU 0の自動選択はしない。

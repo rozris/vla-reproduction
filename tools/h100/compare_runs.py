@@ -31,6 +31,7 @@ def recorded_conditions(directory):
         transport='websocket' if config.get('policy_url') else 'local_thread',
         model_packages=runtime.get('packages'), simulator_packages=simulator or None,
         model_fork_commits=runtime.get('vcs_commits'),
+        runtime_config_code_sha256=policy.get('runtime_config_code_sha256'),
         render_backend=migration.get('render_backend'))
     # Null may mean unrecorded or nonapplicable. It is never evidence of equality.
     return {'configuration': str(folder / 'configuration.json'), 'conditions': conditions,
