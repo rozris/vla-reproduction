@@ -1,0 +1,18 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+setuptools==70.0.0
+wheel==0.43.0
+torch==2.5.1+cpu
+numpy==1.26.4
+robosuite==1.4.1
+mujoco==3.3.2
+bddl==1.0.1
+gym==0.26.2
+cloudpickle==3.0.0
+easydict==1.13
+future==1.0.0
+matplotlib==3.8.4
+PyYAML==6.0.2
+imageio==2.34.2
+pillow==10.4.0
+h5py==3.11.0
+websockets==15.0.1

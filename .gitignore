@@ -2,3 +2,9 @@
 # Machine-specific simulator configuration and environment
 .libero-config/
 .venv-sim/
+__pycache__/
+*.py[cod]
+.venv-oft/
+.venv-oft-h100/
+.venv-libero-h100/
+h100-runs/

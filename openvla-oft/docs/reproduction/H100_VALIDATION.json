@@ -1,0 +1,201 @@
+{
+  "date_utc": "2026-11-13",
+  "worktree_base_commit": "b3356ab78d0073639911674b1fe1c378d6de6b39",
+  "scope": "Codex CPU-only cloud. No laboratory SSH access, H100, VLA weights, or model GPU inference.",
+  "lab_hardware_status": "User reported; not measured here",
+  "executed": {
+    "core_regression_tests": {
+      "command": "python -m unittest discover -s beyond_eval/tests -v",
+      "passed": 79,
+      "python": "3.12.14",
+      "torch": "2.5.1+cpu"
+    },
+    "helper_tests": {
+      "command": "python -m unittest discover -s tools/h100/tests -v",
+      "passed": 23,
+      "scope": "stdlib guards, venv preservation/idempotency, GPU allocation, immutable checkpoint views, explicit evaluation plans and unknown legacy metadata",
+      "python_versions": [
+        "3.12.14",
+        "3.10.22"
+      ]
+    },
+    "dependency_resolution": {
+      "python_target": "3.10.12",
+      "platform": "Linux x86_64",
+      "uv": "0.13.5",
+      "profiles": [
+        "model.lock",
+        "simulator.lock"
+      ],
+      "installed_cuda_profile": false
+    },
+    "model_cpu_import": {
+      "python": "3.10.22",
+      "packages": {
+        "torch": "2.2.0+cpu",
+        "torchvision": "0.17.0+cpu",
+        "torchaudio": "2.2.0+cpu",
+        "transformers": "4.40.1",
+        "tokenizers": "0.19.1",
+        "numpy": "1.26.4",
+        "tensorflow": "2.15.0",
+        "tensorflow-datasets": "4.9.3",
+        "tensorflow-metadata": "1.15.0",
+        "bitsandbytes": "0.43.1",
+        "robosuite": "1.4.1",
+        "mujoco": "3.3.2",
+        "websockets": "15.0.1",
+        "dlimp": "0.0.1",
+        "peft": "0.11.1"
+      },
+      "vcs_commits": {
+        "transformers": "bc339d9ad707454c0c115970db43c260067c61ab",
+        "dlimp": "040105d256bd28866cc6620621a3d5f7b6b91b46"
+      },
+      "pip_check": "pass",
+      "cuda_initialized": false,
+      "weights_loaded": false,
+      "action_chunk": 8,
+      "bidirectional_sdpa_cpu_probe": {
+        "pass": true,
+        "first_token_max_delta": 0.14456583559513092,
+        "attention_class": "LlamaSdpaAttention",
+        "random_tiny_model_only": true
+      },
+      "difference_from_deployment": "torch/vision/audio CPU wheels substituted for cu121; pip24/setuptools70/wheel0.43. Simulator used this CPU model env, not the exact standalone simulator profile.",
+      "all_non_cuda_lock_versions_and_vcs_verified": true
+    },
+    "real_libero_simulator": {
+      "python": "3.10.22",
+      "render_backend": "Mesa software EGL, cloud has no NVIDIA GPU",
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "initial_state_index": 0,
+      "initial_state_sha256": "4e3eaf7a315bc3bafb6db4837c8eef0e5f8aea717782a2a3ea33139392d966ed",
+      "env_seed": 0,
+      "env_step_ms": 2.0,
+      "ticks": 5,
+      "observation_shapes": {
+        "agentview_image": [
+          256,
+          256,
+          3
+        ],
+        "robot0_eye_in_hand_image": [
+          256,
+          256,
+          3
+        ],
+        "robot0_eef_pos": [
+          3
+        ],
+        "robot0_eef_quat": [
+          4
+        ],
+        "robot0_gripper_qpos": [
+          2
+        ]
+      },
+      "not_a_policy_evaluation": true
+    },
+    "closed_loop_integration": {
+      "command": "python tools/h100/tests/smoke_real_libero.py --software-egl --output-dir NEW_DIR",
+      "task_id": 0,
+      "trials": 1,
+      "env_step_ms": 2,
+      "control_period_ms": 50,
+      "chunk_size": 8,
+      "overlap": 0.1,
+      "virtual_budget_sec": 1.2,
+      "reports": [
+        {
+          "mode": "sync",
+          "audit_pass": true,
+          "stats": {
+            "episodes": 1,
+            "inference_requests": 3,
+            "actions": 24
+          },
+          "physics_steps": 600,
+          "virtual_episode_sec": 1.2,
+          "missed_physics_deadlines": "",
+          "physics_deadline_metric_applicable": "False",
+          "task_success": "False",
+          "policy": "scripted fixture, NOT OpenVLA",
+          "latency": "synthetic sleep 60ms plus measured CPU/transport overhead",
+          "logs_validated": [
+            "episodes.csv",
+            "inference_requests.csv",
+            "action_trace.csv",
+            "configuration.json",
+            "virtual_timing_audit.json",
+            "task_equal_summary.json",
+            "calibration_summary.json"
+          ]
+        },
+        {
+          "mode": "async",
+          "audit_pass": true,
+          "stats": {
+            "episodes": 1,
+            "inference_requests": 3,
+            "actions": 24
+          },
+          "physics_steps": 600,
+          "virtual_episode_sec": 1.2,
+          "missed_physics_deadlines": "",
+          "physics_deadline_metric_applicable": "False",
+          "task_success": "False",
+          "policy": "scripted fixture, NOT OpenVLA",
+          "latency": "synthetic sleep 60ms plus measured CPU/transport overhead",
+          "logs_validated": [
+            "episodes.csv",
+            "inference_requests.csv",
+            "action_trace.csv",
+            "configuration.json",
+            "virtual_timing_audit.json",
+            "task_equal_summary.json"
+          ]
+        }
+      ]
+    },
+    "checkpoint_metadata_plan": {
+      "model_id": "moojink/openvla-7b-oft-finetuned-libero-spatial",
+      "resolved_revision": "6d0231af0e48c5985f1ff86908f4674b84bc049b",
+      "inference_file_count": 20,
+      "download_bytes_from_hf_metadata": 15454691186,
+      "weights_downloaded": false,
+      "training_lora_excluded": true
+    },
+    "static_checks": [
+      "Python compileall",
+      "bash -n",
+      "git diff --check",
+      "default plan creates no directories or network connection"
+    ]
+  },
+  "not_executed": [
+    "Laboratory SSH access and environment inspection",
+    "Actual CUDA model/simulator profile pip install on Ubuntu22.04 Python3.10.12",
+    "Exact standalone simulator profile install on Python3.10",
+    "H100 detection and BF16 tensor computation",
+    "NFS quota validation and complete weight download",
+    "4bit or BF16 OpenVLA weight load / prediction",
+    "Real VLA 1-task LIBERO success trial",
+    "Real VLA sync/async/overlap latency and closed-loop evaluation",
+    "H100-versus-RTX4070SUPER performance comparison",
+    "Suite-scale synchronous RTT recalibration / repeated success-rate evaluation",
+    "GR00T N1.6, pi0.5, Cosmos-Policy GPU validation"
+  ],
+  "remaining": [
+    "GPU allocation rules must be confirmed before GPU flags are used",
+    "OSMesa/EGL system libraries and EGL device mapping must be checked by the operator",
+    "Pinned versions do not pin OS libraries or wheel hashes",
+    "WebSocket transport and TensorFlow CPU preprocessing differ from unrecorded legacy settings",
+    "A one-task pilot and internal timing audit do not demonstrate Beyond LLM paper equivalence"
+  ],
+  "lock_sha256": {
+    "model.lock": "6c3046f3aeb5ec62c2b4e5d36cc72a13a643c96cd142f9f5790c9e8af2a7196c",
+    "simulator.lock": "c5f4ee00f39ea41fa9693cfd87875113929899d2f9c0665f18493759d35a3775"
+  }
+}
