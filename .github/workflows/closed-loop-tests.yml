@@ -15,3 +15,14 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install numpy==1.26.4 imageio==2.38.1 pillow websockets==15.0.1
       - run: python -m unittest discover -s beyond_eval/tests -v
+      - run: python -m unittest discover -s ../tools/h100/tests -v
+  h100_helpers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python -m unittest discover -s tools/h100/tests -v
+      - run: python -m compileall -q tools/h100
+      - run: bash -n tools/h100/setup_h100.sh tools/h100/resolve_locks.sh

@@ -1,0 +1,47 @@
+# Linux x86_64 / Python 3.10 / Torch cu121. Do not install LIBERO/requirements.txt.
+--extra-index-url https://download.pytorch.org/whl/cu121
+setuptools==70.0.0
+wheel==0.43.0
+numpy==1.26.4
+torch==2.2.0+cu121
+torchvision==0.17.0+cu121
+torchaudio==2.2.0+cu121
+transformers @ git+https://github.com/moojink/transformers-openvla-oft.git@bc339d9ad707454c0c115970db43c260067c61ab
+dlimp @ git+https://github.com/moojink/dlimp_openvla.git@040105d256bd28866cc6620621a3d5f7b6b91b46
+accelerate==0.30.1
+draccus==0.8.0
+einops==0.8.0
+huggingface-hub==0.23.4
+json-numpy==2.1.0
+jsonlines==4.0.0
+matplotlib==3.8.4
+peft==0.11.1
+protobuf==3.20.3
+rich==13.7.1
+sentencepiece==0.1.99
+timm==0.9.10
+tokenizers==0.19.1
+wandb==0.17.5
+tensorflow==2.15.0
+tensorflow-datasets==4.9.3
+tensorflow-metadata==1.15.0
+tensorflow-graphics==2021.12.3
+tensorflow-probability==0.23.0
+tensorflow-addons==0.23.0
+diffusers==0.30.3
+imageio==2.34.2
+pillow==10.4.0
+bitsandbytes==0.43.1
+opencv-python==4.9.0.80
+# Official evaluation module imports LIBERO, so it needs these even when physics is remote.
+robosuite==1.4.1
+mujoco==3.3.2
+bddl==1.0.1
+gym==0.26.2
+cloudpickle==3.0.0
+easydict==1.13
+future==1.0.0
+PyYAML==6.0.2
+h5py==3.11.0
+websockets==15.0.1
+# FlashAttention is not selected by bundled get_vla; no nvcc build in this profile.
