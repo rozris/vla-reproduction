@@ -26,3 +26,4 @@ jobs:
       - run: python -m unittest discover -s tools/h100/tests -v
       - run: python -m compileall -q tools/h100
       - run: bash -n tools/h100/setup_h100.sh tools/h100/resolve_locks.sh
+      - run: python tools/h100/tests/integration_build_resume.py --output-dir "$RUNNER_TEMP/h100-build-resume"

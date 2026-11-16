@@ -12,6 +12,14 @@ import uuid
 
 REPO = Path(__file__).resolve().parents[2]
 BOOTSTRAP_PACKAGES = {'pip', 'setuptools', 'wheel'}
+INSTALLER_PIP = '25.3'  # First pip series with isolated --build-constraint support.
+
+
+def build_profile():
+    constraints = REPO / 'deploy/h100/requirements/build-constraints.txt'
+    return {'pip_version': INSTALLER_PIP, 'isolation': True,
+            'constraints': str(constraints),
+            'constraints_sha256': hashlib.sha256(constraints.read_bytes()).hexdigest()}
 
 
 def run_json(command):
@@ -52,7 +60,32 @@ def plan_role(role, path):
         info = None
         action = 'create_new_venv'
     return {'role': role, 'venv': str(path), 'lock': str(lock), 'state': state,
+            'build': build_profile(),
+            'runtime_bootstrap_tools': runtime_build_tools(lock),
             'action': action, 'existing_python': info['version'] if info else None}
+
+
+def runtime_build_tools(lock):
+    """Bootstrap the runtime tools from its lock, never from build constraints."""
+    pins = {}
+    for line in Path(lock).read_text().splitlines():
+        match = re.fullmatch(r'(setuptools|wheel)==([^ ;]+)', line)
+        if match: pins[match[1]] = match[2]
+    if set(pins) != {'setuptools', 'wheel'}:
+        raise ValueError('Runtime lock must pin setuptools and wheel')
+    return [f'{name}=={value}' for name, value in sorted(pins.items())]
+
+
+def run_logged(command, logfile, env):
+    """Keep the real pip build log even when metadata preparation fails."""
+    with Path(logfile).open('x', encoding='utf-8') as log:
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, encoding='utf-8', errors='replace', env=env) as child:
+            for line in child.stdout:
+                log.write(line); log.flush()
+                print(line, end='', flush=True)
+            code = child.wait()
+    if code: raise subprocess.CalledProcessError(code, command)
 
 
 def verify_lock(target, lock, env):
@@ -92,13 +125,23 @@ def install_role(plan, python, state_root):
         subprocess.run([target, '-m', 'pip', 'check'], check=True, env=env)
         verify_lock(target, plan['lock'], env)
         return
-    subprocess.run([target, '-m', 'pip', 'install', '--index-url', 'https://pypi.org/simple',
-                    'pip==24.0', 'setuptools==70.0.0', 'wheel==0.43.0'], check=True, env=env)
     attempt = state_root / f'{plan["role"]}-{uuid.uuid4().hex}'
     attempt.mkdir(exist_ok=False)
+    profile = plan['build']
+    if profile != build_profile():
+        raise ValueError('Build profile changed after planning; rerun the plan')
+    # Preserve the old runtime ownership/completion schema. A build-tool change
+    # does not authorize an incompatible runtime-lock or source-root migration.
+    (attempt / 'build-profile.json').write_text(json.dumps({'build': profile, 'runtime': plan['state'],
+        'python': inspect_environment(path)['version']}, indent=2) + '\n')
+    subprocess.run([target, '-m', 'pip', 'install', '--only-binary=:all:',
+                    '--index-url', 'https://pypi.org/simple',
+                    f'pip=={INSTALLER_PIP}', *runtime_build_tools(plan['lock'])], check=True, env=env)
     report = attempt / 'pip-install-report.json'
-    subprocess.run([target, '-m', 'pip', 'install', '--report', str(report),
-                    '--index-url', 'https://pypi.org/simple', '--no-build-isolation', '-r', plan['lock']], check=True, env=env)
+    run_logged([target, '-m', 'pip', 'install', '--verbose', '--report', str(report),
+                '--index-url', 'https://pypi.org/simple',
+                '--build-constraint', profile['constraints'], '-r', plan['lock']],
+               attempt / 'pip-install.log', env)
     subprocess.run([target, '-m', 'pip', 'check'], check=True, env=env)
     verify_lock(target, plan['lock'], env)
     # Import package metadata and source paths without installing the old pyproject
@@ -116,7 +159,9 @@ def main(argv=None):
     p.add_argument('--simulator-venv', type=Path)
     p.add_argument('--python', default='python3.10', help='Interpreter used only to create NEW venvs')
     p.add_argument('--state-root', type=Path, required=True)
-    p.add_argument('--apply', action='store_true')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--apply', action='store_true')
+    mode.add_argument('--dry-run', action='store_true', help='Explicit read-only plan (also the default)')
     args = p.parse_args(argv)
     if not args.model_venv and not args.simulator_venv: p.error('Specify at least one venv role')
     root = args.state_root.expanduser().resolve()

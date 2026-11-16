@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 import os
+import hashlib
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -23,6 +25,15 @@ class EnvironmentProtection(unittest.TestCase):
             base = Path(tmp)
             bootstrap.main(['--model-venv', str(base / 'venv'), '--state-root', str(base / 'state')])
             self.assertEqual(list(base.iterdir()), [])
+
+    def test_explicit_dry_run_creates_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            bootstrap.main(['--model-venv', tmp + '/model', '--state-root', tmp + '/state', '--dry-run'])
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_dry_run_and_apply_cannot_be_combined(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            bootstrap.main(['--model-venv', '/tmp/no-create', '--state-root', '/tmp/no-state', '--dry-run', '--apply'])
 
     def test_populated_existing_environment_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -92,6 +103,59 @@ class EnvironmentProtection(unittest.TestCase):
             info = {'prefix': str(path), 'base_prefix': '/base', 'version': [3, 12, 1]}
             with patch.object(bootstrap, 'run_json', return_value=info):
                 with self.assertRaisesRegex(ValueError, '3.10'): bootstrap.inspect_environment(path)
+
+
+class IsolatedBuilds(unittest.TestCase):
+    def test_both_runtime_locks_keep_the_exact_e0e97ee_hashes(self):
+        expected = {'model': '6c3046f3aeb5ec62c2b4e5d36cc72a13a643c96cd142f9f5790c9e8af2a7196c',
+                    'simulator': 'c5f4ee00f39ea41fa9693cfd87875113929899d2f9c0665f18493759d35a3775'}
+        for role, digest in expected.items():
+            lock = bootstrap.REPO / f'deploy/h100/requirements/{role}.lock'
+            self.assertEqual(hashlib.sha256(lock.read_bytes()).hexdigest(), digest)
+            self.assertIn('evdev==1.9.3', lock.read_text())
+            self.assertEqual(bootstrap.runtime_build_tools(lock), ['setuptools==70.0.0', 'wheel==0.43.0'])
+
+    def test_legacy_partial_stamp_resumes_with_separate_build_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            legacy = dict(role='model', schema=1, source_root=str(bootstrap.REPO),
+                lock_sha256='6c3046f3aeb5ec62c2b4e5d36cc72a13a643c96cd142f9f5790c9e8af2a7196c')
+            stamp = path / '.h100-managed.json'; stamp.write_text(json.dumps(legacy))
+            before = stamp.read_bytes()
+            info = {'version': [3, 10, 12], 'packages': {'pip': '24.0', 'setuptools': '70.0.0', 'numpy': '1.26.4'}}
+            with patch.object(bootstrap, 'inspect_environment', return_value=info):
+                plan = bootstrap.plan_role('model', path)
+            self.assertEqual(plan['state'], legacy)
+            self.assertEqual(plan['action'], 'resume_or_verify_managed')
+            self.assertTrue(plan['build']['isolation'])
+            self.assertEqual(plan['build']['pip_version'], '25.3')
+            self.assertEqual(before, stamp.read_bytes())
+
+    def test_failed_isolated_install_keeps_stamp_and_writes_attempt_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); venv = root / 'venv'; venv.mkdir(); state = root / 'state'; state.mkdir()
+            info = {'version': [3, 10, 12], 'packages': {'pip': '24.0'}}
+            with patch.object(bootstrap, 'inspect_environment', return_value=info):
+                plan = bootstrap.plan_role('model', venv)
+                stamp = venv / '.h100-managed.json'; stamp.write_text(json.dumps(plan['state']))
+                before = stamp.read_bytes()
+                failure = subprocess.CalledProcessError(1, ['fixture'])
+                with patch.object(bootstrap.subprocess, 'run') as install, \
+                     patch.object(bootstrap, 'run_logged', side_effect=failure) as build, \
+                     patch.dict(os.environ, {'PIP_NO_BUILD_ISOLATION': '1', 'PIP_CONSTRAINT': '/unwanted'}):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        bootstrap.install_role(plan, 'must-not-recreate', state)
+                command = build.call_args.args[0]
+                self.assertIn('--build-constraint', command)
+                self.assertNotIn('--no-build-isolation', command)
+                self.assertNotIn('PIP_NO_BUILD_ISOLATION', build.call_args.args[2])
+                self.assertNotIn('PIP_CONSTRAINT', build.call_args.args[2])
+                self.assertIn('pip==25.3', install.call_args.args[0])
+                self.assertEqual(stamp.read_bytes(), before)
+                self.assertFalse((venv / '.h100-install-complete.json').exists())
+                metadata = list(state.glob('model-*/build-profile.json'))
+                self.assertEqual(len(metadata), 1)
+                self.assertEqual(json.loads(metadata[0].read_text())['runtime'], plan['state'])
 
 
 class AllocationAndArtifacts(unittest.TestCase):
