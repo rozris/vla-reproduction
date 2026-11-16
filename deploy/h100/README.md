@@ -14,6 +14,15 @@ and VCS commits for Ubuntu x86_64 / Python 3.10.12. Use the committed locks with
 re-resolving. The model profile uses CUDA 12.1 PyTorch wheels; the simulator profile uses
 CPU PyTorch. Model weights and lab H100 operation have not been validated in Codex.
 
+Source builds use **pip 25.3 with isolated PEP 517 environments**. The separate
+`requirements/build-constraints.txt` pins setuptools 77.0.3, wheel 0.45.1 and
+packaging 24.2 when requested by a build backend. Runtime locks retain setuptools
+70.0.0 / wheel 0.43.0 and are byte-identical to `e0e97ee`, so its interrupted,
+managed venvs resume in place without changing their ownership stamps. Build
+profiles and pip build logs are saved per attempt. See the
+[evdev recovery procedure](../../openvla-oft/docs/reproduction/H100_BUILD_RECOVERY_JA.md)
+before updating an existing installation.
+
 CPU tests:
 
 ```bash

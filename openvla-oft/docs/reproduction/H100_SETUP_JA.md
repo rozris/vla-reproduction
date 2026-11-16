@@ -4,15 +4,17 @@
 
 監査は [H100_AUDIT_JA.md](H100_AUDIT_JA.md)、検証範囲は [H100_VALIDATION.json](H100_VALIDATION.json)。4モデル構成は [MULTI_MODEL_SERVER_JA.md](MULTI_MODEL_SERVER_JA.md)。今回はOFT専用で進める。
 
+`e0e97ee` でevdevの `project.license` エラーが発生した場合は、[ビルド修正・安全な再開手順](H100_BUILD_RECOVERY_JA.md) から更新してください。既存venvは削除せず、同じsource rootで再開します。
+
 ## 1. 既存checkoutとvenvを保護する
 
 研究室サーバーで実行する例。既存 `h100-experiment` を切り替えず、専用worktreeを作る。同名worktreeがあれば作成を繰り返さず、`git worktree list` で確認する。
 
 ```bash
 BASE=/home/natsuki/vla-reproduction
-git -C "$BASE/vla-reproduction" fetch origin codex/h100-openvla-port
+git -C "$BASE/vla-reproduction" fetch origin codex/h100-isolated-builds
 git -C "$BASE/vla-reproduction" worktree add --detach \
-  "$BASE/vla-reproduction-h100-port" origin/codex/h100-openvla-port
+  "$BASE/vla-reproduction-h100-port" origin/codex/h100-isolated-builds
 REPO="$BASE/vla-reproduction-h100-port"
 MODEL_VENV="$BASE/.venv-oft"
 SIM_VENV="$BASE/.venv-libero-h100"
@@ -44,6 +46,8 @@ Pythonは3.10.12以上の3.10系。新規venv用interpreterは既定 `python3.10
 モデル側はTorch 2.2.0+cu121、vision 0.17.0+cu121、audio 2.2.0+cu121。物理側はTorch 2.5.1+cpu。両方ともNumPy 1.26.4、Robosuite 1.4.1、MuJoCo 3.3.2。**旧LIBERO requirementsやOFTの全学習用pyprojectを追加導入しない**。専用Transformers forkを通常版で上書きしない。flash-attnビルドは不要。
 
 setupはlockのSHAとsource rootをvenv内に記録する。同じ構成で再実行すればpip checkとversion／VCS commit検査だけを行う。途中失敗は同じlockで再開できる。異なるlock・role・source rootなら別venvを要求する。各試行のpip report／freezeは `$STATE/model-*/` または `$STATE/simulator-*/`、pip cacheは `$STATE/pip-cache`。古い試行は自動削除しない。
+
+ビルドはpip 25.3の `--build-constraint` 付きPEP 517分離環境で行います。ビルド用setuptools 77.0.3／wheel 0.45.1／packaging 24.2と、実行venvのsetuptools 70.0.0／wheel 0.43.0は別です。build constraintsは要求されたツールに適用され、未要求のツールを追加導入するものではありません。各試行の `build-profile.json` と `pip-install.log` に設定と実際のビルドログを保存し、失敗時にも残します。
 
 lockを意図的に更新するときだけ `tools/h100/resolve_locks.sh` を使う（生成時uv 0.13.5）。通常のsetupでは再解決しない。全推移versionを固定しているが、wheel hash／OS共有ライブラリは固定外。
 

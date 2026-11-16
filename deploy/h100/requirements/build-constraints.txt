@@ -1,0 +1,6 @@
+# Isolated PEP 517 build tools; deliberately separate from runtime *.lock.
+# pip >=25.3 --build-constraint applies these ONLY inside temporary build envs.
+# Constraints pin a tool if requested; they do not install unrequested tools.
+setuptools==77.0.3
+wheel==0.45.1
+packaging==24.2

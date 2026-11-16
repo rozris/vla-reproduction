@@ -1,5 +1,7 @@
 # H100移植のコード監査（2026-11-13）
 
+2026-11-16追記：e0e97eeのpipビルド経路にsetuptools／evdevの非互換を確認し、runtime lockを維持したまま制約付きビルド分離へ修正した。[原因・再開手順](H100_BUILD_RECOVERY_JA.md) と [追加検証記録](H100_BUILD_FIX_VALIDATION.json) を参照。
+
 対象は `b3356ab78d0073639911674b1fe1c378d6de6b39` のOpenVLA-OFT＋LIBERO閉ループ評価。追加実装は専用ブランチ `codex/h100-openvla-port`。研究室の `h100-experiment`、main、既存結果は変更しない。研究室サーバーへの接続はなく、以下の「実行済み」はCodexのCPU環境での確認を指す。
 
 ## 依存関係と修正方針

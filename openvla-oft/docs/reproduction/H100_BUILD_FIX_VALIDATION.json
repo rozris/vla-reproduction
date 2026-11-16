@@ -1,0 +1,113 @@
+{
+  "date_jst": "2026-11-16",
+  "base_commit": "e0e97ee69e87d5aa0ff183f3f0bf3a08124cda2c",
+  "scope": "Codex CPU-only builds, dependency resolution and installer recovery. Laboratory H100 not accessed.",
+  "build_profile": {
+    "pip_version": "25.3",
+    "isolation": true,
+    "constraints": "deploy/h100/requirements/build-constraints.txt",
+    "constraints_sha256": "c0a9f8c2f6617c03920827f7107f271dbde8fe79c615eb70af9520f8963f0b32"
+  },
+  "build_constraint_pins": {
+    "setuptools": "77.0.3",
+    "wheel": "0.45.1",
+    "packaging": "24.2"
+  },
+  "runtime_tools": {
+    "setuptools": "70.0.0",
+    "wheel": "0.43.0"
+  },
+  "runtime_profiles": {
+    "model": {
+      "runtime_lock_sha256": "6c3046f3aeb5ec62c2b4e5d36cc72a13a643c96cd142f9f5790c9e8af2a7196c",
+      "unchanged_from_e0e97ee": true,
+      "resolution_target_python": "3.10.12",
+      "resolved_requirements": 161,
+      "all_pins_equal_after_reresolution": true,
+      "uv": "0.13.5"
+    },
+    "simulator": {
+      "runtime_lock_sha256": "c5f4ee00f39ea41fa9693cfd87875113929899d2f9c0665f18493759d35a3775",
+      "unchanged_from_e0e97ee": true,
+      "resolution_target_python": "3.10.12",
+      "resolved_requirements": 69,
+      "all_pins_equal_after_reresolution": true,
+      "uv": "0.13.5"
+    }
+  },
+  "tests": {
+    "core_regressions": 79,
+    "helper_tests": 28,
+    "helper_python_versions": [
+      "3.12.14",
+      "3.10.22"
+    ],
+    "real_pip_build_integration": {
+      "python": "3.10.22 (main, Oct  9 2026, 15:21:30) [Clang 22.1.3 ]",
+      "scope": "CPU miniature locks using the real installer; full CUDA profiles and H100 untested",
+      "reports": [
+        {
+          "role": "model",
+          "old_failure_reproduced": true,
+          "in_place_resume": true,
+          "runtime_versions": {
+            "pip": "25.3",
+            "setuptools": "70.0.0",
+            "wheel": "0.43.0",
+            "evdev": "1.9.3",
+            "gym": "0.26.2"
+          },
+          "ownership_stamp_preserved": true,
+          "sentinel_preserved": true,
+          "completed_rerun_did_not_build": true
+        },
+        {
+          "role": "simulator",
+          "old_failure_reproduced": true,
+          "in_place_resume": true,
+          "runtime_versions": {
+            "pip": "25.3",
+            "setuptools": "70.0.0",
+            "wheel": "0.43.0",
+            "evdev": "1.9.3",
+            "gym": "0.26.2"
+          },
+          "ownership_stamp_preserved": true,
+          "sentinel_preserved": true,
+          "completed_rerun_did_not_build": true
+        }
+      ]
+    },
+    "source_build_details": "First role compiled evdev and built gym with isolated setuptools77.0.3; second role may reuse the same pinned wheel cache. Both reproduced the old source failure with --no-cache-dir and --no-build-isolation.",
+    "pinned_vcs_metadata_probes": {
+      "transformers": {
+        "commit": "bc339d9ad707454c0c115970db43c260067c61ab",
+        "pip": "25.3",
+        "build_setuptools": "77.0.3",
+        "pass": true
+      },
+      "dlimp": {
+        "commit": "040105d256bd28866cc6620621a3d5f7b6b91b46",
+        "pip": "25.3",
+        "build_setuptools": "77.0.3",
+        "pass": true
+      }
+    },
+    "static_checks": [
+      "compileall",
+      "bash -n",
+      "git diff --check"
+    ]
+  },
+  "not_executed": [
+    "Laboratory Ubuntu22.04 / Python3.10.12 full model and simulator profile installs",
+    "CUDA wheel installation and H100 GPU computation",
+    "Checkpoint download, VLA model loading, inference and closed-loop evaluation"
+  ],
+  "limitations": [
+    "Real build tests use Python3.10.22; dependency resolver targets3.10.12",
+    "Build constraints pin requested Python tools, not compiler, system headers, wheel hashes or the OS",
+    "Recovery integration uses miniature source-package locks through the real installer, not full CUDA profiles",
+    "Unmanaged or incompatible runtime ownership stamps remain protected; there is no forced stamp rewrite"
+  ]
+}
