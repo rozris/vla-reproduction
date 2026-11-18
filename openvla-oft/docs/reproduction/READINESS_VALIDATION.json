@@ -1,0 +1,103 @@
+{
+  "date_jst": "2026-11-18",
+  "base_commit": "d1a5db35551d73de2f4b147588d287c25998fe11",
+  "scope": "Codex CPU-only work; no research-server access, GPU tests or checkpoint downloads",
+  "user_reported_lab_status": {
+    "runtime_pip_checks": "both passed",
+    "libero_spatial_tasks": 10,
+    "action_chunk": 8,
+    "osmesa": "library missing, import failed",
+    "glfw": "CPU import passed; rendering NOT verified",
+    "egl": "library detected; rendering NOT verified",
+    "checkpoint": {
+      "model": "moojink/openvla-7b-oft-finetuned-libero-spatial",
+      "revision": "6d0231af0e48c5985f1ff86908f4674b84bc049b",
+      "files": 20,
+      "bytes": 15454691186,
+      "downloaded_by_codex_this_update": false
+    },
+    "pending_tmux_tests": "Single-GPU tensor and 4bit load were submitted by operator; final outcome UNKNOWN"
+  },
+  "cpu_tests": {
+    "core": {
+      "passed": 79,
+      "command": "python -m unittest discover -s beyond_eval/tests -v",
+      "python": "3.12.14"
+    },
+    "helpers": {
+      "passed": 42,
+      "skipped": 0,
+      "command": "python -m unittest discover -s tools/h100/tests -v",
+      "python": "3.10.22",
+      "torch": "2.2.0+cpu"
+    },
+    "official_tiny_bf16_components": {
+      "scope": "Random tiny official head/projector on CPU, no VLA checkpoint or H100",
+      "python": "3.10.22",
+      "torch": "2.2.0+cpu",
+      "action_shape": [
+        1,
+        8,
+        7
+      ],
+      "action_dtype": "torch.bfloat16",
+      "proprio_shape": [
+        1,
+        16
+      ],
+      "proprio_dtype": "torch.bfloat16",
+      "finite": true,
+      "cuda_initialized": false
+    },
+    "precision_scope": [
+      "Backend 4bit flag False/True, 8bit False, same checkpoint and chunk8 with stub initialization",
+      "BF16, mixed FP32 reporting without recast, hidden quantized modules and integer parameters",
+      "One-shot hooks follow head.model and keyword inputs, remove on exception",
+      "Production WS handshake and one scripted pi05-shaped prediction; NO VLA weights"
+    ],
+    "read_only_plans": "Four model plans and remote probe plan create no target paths; existing venvs preserved",
+    "static": [
+      "compileall",
+      "bash -n",
+      "git diff --check",
+      "Markdown relative file links"
+    ]
+  },
+  "public_source_audit": {
+    "weights_downloaded": false,
+    "metadata_record": "MODEL_METADATA_AUDIT.json",
+    "registry_revisions": {
+      "gr00t_n16": "ead52833afbbf4243f8cd5e7664f48a94de03b19",
+      "pi05": "215abfb217dbac7d5f1273282331b9b1866c0479",
+      "cosmos_policy": "18a2accadf4e7a3531e56754102af5a24d2316da"
+    }
+  },
+  "unchanged_runtime_artifacts": {
+    "model.lock": "6c3046f3aeb5ec62c2b4e5d36cc72a13a643c96cd142f9f5790c9e8af2a7196c",
+    "simulator.lock": "c5f4ee00f39ea41fa9693cfd87875113929899d2f9c0665f18493759d35a3775",
+    "build-constraints.txt": "c0a9f8c2f6617c03920827f7107f271dbde8fe79c615eb70af9520f8963f0b32"
+  },
+  "unchanged_measurement_code": [
+    "beyond_eval controllers",
+    "ActionQueue",
+    "VirtualControlClock/schedule_prediction",
+    "WebSocket protocol/server/client/backends",
+    "metrics and calibration",
+    "run_one_task profile"
+  ],
+  "not_verified": [
+    "Final outcome of existing H100 tmux tensor/4bit jobs",
+    "Lab EGL render and captured observations",
+    "H100 actual 4bit/BF16 VLA weights, dtype inventory, peak VRAM, prediction and closed-loop success",
+    "GR00T N1.6 LIBERO checkpoint availability beyond the limited public query",
+    "Other three complete model environments / native ABI / full driver-JIT-PTX compatibility",
+    "Other model checkpoint/base acquisition and conditions",
+    "Suite RTT calibration and matched RTX4070SUPER comparison"
+  ],
+  "limitations": [
+    "Parameter dtype inventory and boundary hooks do not prove every kernel arithmetic dtype",
+    "PyTorch allocator bytes exclude other processes and non-PyTorch memory; overlapping component storage is not total VRAM",
+    "Readiness driver verdict is conditional and operator-supplied, not a runtime GPU measurement",
+    "Existing shared-server worktree, tmux, venv and checkpoint were not touched"
+  ]
+}

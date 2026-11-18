@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from common import (digest, execution, inventory, require_gpu_authorization,
                     torch_inventory, write_new)
 from prepare_checkpoint import runtime_view
+from precision_audit import audit_precision, capture_forward_dtypes, memory_snapshot
 
 
 def main():
@@ -66,12 +67,18 @@ def main():
         raise RuntimeError('Loaded quantization differs from requested precision')
     from prismatic.vla.constants import NUM_ACTIONS_CHUNK
     if NUM_ACTIONS_CHUNK != 8: raise RuntimeError('Expected LIBERO Action Chunk=8')
+    precision_audit = audit_precision(backend.parts, args.precision)
+    write_new(args.output_dir / 'precision_audit.json', precision_audit)
+    if not precision_audit['pass_check']:
+        raise RuntimeError('Precision audit failed: ' + '; '.join(precision_audit['issues']))
     quantization = getattr(model.config, 'quantization_config', None)
     if hasattr(quantization, 'to_dict'): quantization = quantization.to_dict()
     metadata = dict(protocol_version=VERSION, action_space=ACTION_SPACE,
         model='openvla_oft', suite='libero_spatial', checkpoint=str(checkpoint), chunk_size=8,
         denoising_steps=None, load_in_4bit=actual_4bit, seed=args.seed, device=cuda['gpu_name'],
         precision=args.precision, quantization_config=quantization,
+        precision_requested=args.precision, precision_audit=precision_audit,
+        memory_after_load=memory_snapshot(torch),
         python_hash_seed_at_start=hash_seed_at_start,
         numeric_settings=dict(cudnn_deterministic=torch.backends.cudnn.deterministic,
             cudnn_benchmark=torch.backends.cudnn.benchmark,
@@ -85,7 +92,7 @@ def main():
         compilation='disabled', tensorflow_gpu_devices=[], tensorflow_preprocessing='CPU',
         source_repository='https://github.com/rozris/vla-reproduction',
         server_cwd_revision=inventory()['git_commit']['stdout'],
-        implementation_revision='h100-launcher-v1-existing-serving-backend',
+        implementation_revision='h100-launcher-v2-precision-audit-existing-backend',
         model_id=manifest['model_id'], checkpoint_revision=manifest['resolved_revision'],
         checkpoint_manifest_sha256=digest(args.manifest),
         checkpoint_config_sha256=digest(checkpoint / 'config.json'),
@@ -99,11 +106,20 @@ def main():
         with np.load(args.observation, allow_pickle=False) as archive:
             obs = {key: archive[key] for key in RAW_KEYS}
             task = str(archive['task_description'])
-        actions = validate_actions(backend.predict(obs, task), 8)
+        from beyond_eval.serving.protocol import validate_observation
+        validate_observation(obs)
+        before = memory_snapshot(torch)
+        torch.cuda.reset_peak_memory_stats()
+        with capture_forward_dtypes(backend.parts) as forward_dtypes:
+            actions = validate_actions(backend.predict(obs, task), 8)
         torch.cuda.synchronize()
         np.save(args.output_dir / 'one_prediction.npy', actions, allow_pickle=False)
         write_new(args.output_dir / 'prediction_check.json', {'pass': True, 'shape': list(actions.shape),
             'observation_sha256': digest(args.observation), 'not_a_success_rate_evaluation': True})
+        write_new(args.output_dir / 'inference_precision_probe.json', dict(
+            forward_dtypes=forward_dtypes, memory_before=before, memory_after=memory_snapshot(torch),
+            missing_component_hooks=sorted({'vision_backbone', 'language_model', 'action_head', 'proprio_projector'} - set(forward_dtypes)),
+            note='Instrumented one-shot probe only; not a latency benchmark. Missing hooks do not prove a component was executed.'))
     print(json.dumps({'model_loaded': True, 'precision': args.precision,
                       'metadata': str(args.output_dir / 'policy_metadata.json')}), flush=True)
     if not args.load_only: serve(backend, metadata, args.host, args.port)

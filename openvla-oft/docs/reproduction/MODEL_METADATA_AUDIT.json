@@ -1,0 +1,46 @@
+{
+  "scope": "Public metadata only; no weights downloaded",
+  "cosmos": {
+    "id": "nvidia/Cosmos-Policy-LIBERO-Predict2-2B",
+    "revision": "cb689ec0e3347c13667d70a78a3447388f5c3bb8",
+    "files": [
+      {
+        "path": ".gitattributes",
+        "size": 1519
+      },
+      {
+        "path": "Cosmos-Policy-LIBERO-Predict2-2B.pt",
+        "size": 3913017345
+      },
+      {
+        "path": "README.md",
+        "size": 11233
+      },
+      {
+        "path": "config.json",
+        "size": 1354
+      },
+      {
+        "path": "libero_dataset_statistics.json",
+        "size": 2372
+      },
+      {
+        "path": "libero_t5_embeddings.pkl",
+        "size": 41957938
+      }
+    ],
+    "known_total_bytes": 3954991761
+  },
+  "nvidia_n16_model_ids": [
+    "nvidia/GR00T-N1.6-3B",
+    "nvidia/GR00T-N1.6-fractal",
+    "nvidia/GR00T-N1.6-bridge",
+    "nvidia/GR00T-N1.6-G1-PnPAppleToPlate",
+    "nvidia/GR00T-N1.6-BEHAVIOR1k",
+    "nvidia/GR00T-N1.6-Rheo-Sim-PushCart",
+    "nvidia/GR00T-N1.6-Rheo-PickNPlaceTray",
+    "nvidia/GR00T-N1.6-DROID"
+  ],
+  "date_jst": "2026-11-18",
+  "n16_query_scope": "Public NVIDIA author search GR00T-N1.6, limit100; absence from this result is not proof of nonexistence"
+}
