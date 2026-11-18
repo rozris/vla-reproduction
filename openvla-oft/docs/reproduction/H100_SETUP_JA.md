@@ -1,234 +1,199 @@
-# H100 NVL：OpenVLA-OFT＋LIBERO-Spatialの移植・運用
+# H100移植・運用：既存実験を守って1タスクまで進める
 
-まず1タスク1試行の起動・閉ループ・ログを確認する。4bit・chunk8から開始し、BF16は別runにする。**研究室H100では未実行**。GPU割当ルールを確認するまでは「GPU利用許可後」を実行しない。sudo、driver／CUDA Toolkit／OSパッケージの変更は行わない。
+2026-11-18。研究室の運用基準は `d1a5db3`／`h100-build-fix-20261116`。**そのworktreeとtmux実験は更新しない**。Codexから研究室への接続・GPU実行は行っていない。以下の研究室状況は依頼者の報告であり、Codexの実測ではない。
 
-監査は [H100_AUDIT_JA.md](H100_AUDIT_JA.md)、検証範囲は [H100_VALIDATION.json](H100_VALIDATION.json)。4モデル構成は [MULTI_MODEL_SERVER_JA.md](MULTI_MODEL_SERVER_JA.md)。今回はOFT専用で進める。
+## 1. 確認済み／未確認
 
-`e0e97ee` でevdevの `project.license` エラーが発生した場合は、[ビルド修正・安全な再開手順](H100_BUILD_RECOVERY_JA.md) から更新してください。既存venvは削除せず、同じsource rootで再開します。
+| 項目 | 研究室からの報告／残る確認 |
+|---|---|
+| ホスト | Ubuntu22.04.5、Python3.10.12、H100 NVL×2、driver560.35.03、nvcc12.5 |
+| 分離venv | モデル用・LIBERO用の導入と両方のpip checkが完了 |
+| LIBERO | 専用config、Spatial10タスク、OFT chunk8のCPU import確認済み |
+| GL | OSMesa共有ライブラリ未検出、osmesa import失敗。glfwのCPU import成功。EGLライブラリ検出済み、描画未確認 |
+| checkpoint | Spatial固定revision、20ファイル／15,454,691,186 bytes、manifest生成まで取得済み |
+| GPU | 2枚とも他processで高負荷。単一GPU演算と4bitロードをtmuxへ投入したが最終成否は未確認 |
+| 管理 | Slurm／PBS CLI未検出。tmuxは利用可能。割当・予約ルールは別途確認が必要 |
 
-## 1. 既存checkoutとvenvを保護する
+GPUを隠したCPU検査のTensorFlow cuInit警告だけで成功／失敗を断定しない。exit codeと最終検査結果を見る。**GLFWのimport成功はヘッドレス描画成功を意味しない**。
 
-研究室サーバーで実行する例。既存 `h100-experiment` を切り替えず、専用worktreeを作る。同名worktreeがあれば作成を繰り返さず、`git worktree list` で確認する。
+## 2. 作業場所と、変更しないもの
 
-```bash
-BASE=/home/natsuki/vla-reproduction
-git -C "$BASE/vla-reproduction" fetch origin codex/h100-isolated-builds
-git -C "$BASE/vla-reproduction" worktree add --detach \
-  "$BASE/vla-reproduction-h100-port" origin/codex/h100-isolated-builds
-REPO="$BASE/vla-reproduction-h100-port"
-MODEL_VENV="$BASE/.venv-oft"
-SIM_VENV="$BASE/.venv-libero-h100"
-STATE="$BASE/h100-state"
-RUNS="$BASE/h100-runs"
+```text
+$LAB_ROOT/
+  .venv-oft/                   旧venv、保持
+  .venv-oft-h100/              導入済みモデルvenv、変更しない
+  .venv-libero-h100/           導入済みシミュレータvenv、変更しない
+  vla-reproduction/            既存checkout、保持
+  vla-reproduction-h100-port/  稼働中d1a5db3 worktree、保持
+  vla-reproduction-review/    今回の新しいreview worktree
+  h100-state/                 pip記録、GL/config、HF cache、既存manifest
+  h100-runs/                  各runの設定・ログ・結果
 ```
 
-既存 `.venv-oft` は削除しない。pip／setuptools／wheelだけなら明示的な `--apply` で利用できる。ほかのパッケージが入っている場合は上書きを拒否するので、`MODEL_VENV="$BASE/.venv-oft-h100"` など別の未使用パスを選ぶ。既存venvをactivateしたまま一括pip installしない。
-
-STATE／RUNSは許可されたユーザー領域を選ぶ。NFSなら `df -h "$BASE"` と、利用可能なら `quota -s` で確認する。quota不明なら管理者に上限を確認する。cache・pip cache・2つのvenv・結果の合計容量が必要。空き容量の自動検査はquotaの保証にはならない。
-
-## 2. CPUで依存関係を構築する（GPU計算なし）
+研究室での新規review準備例。実際の配置に変数を合わせる。同名reviewディレクトリがあれば作成を繰り返さず、別名を選ぶ。
 
 ```bash
-cd "$REPO"
-python3 tools/h100/check_runtime.py
-
-# 計画表示だけ。venv作成・pip install・モデルDLは行わない。
-bash tools/h100/setup_h100.sh \
-  --model-venv "$MODEL_VENV" --simulator-venv "$SIM_VENV" --state-root "$STATE"
-
-# 対象パスと容量を確認した後に実行。
-bash tools/h100/setup_h100.sh \
-  --model-venv "$MODEL_VENV" --simulator-venv "$SIM_VENV" --state-root "$STATE" --apply
+export LAB_ROOT="$HOME/vla-reproduction"
+export LIVE_REPO="$LAB_ROOT/vla-reproduction-h100-port"
+export REPRO_ROOT="$LAB_ROOT/vla-reproduction-review"
+git -C "$LIVE_REPO" fetch origin codex/h100-docs-bf16-model-readiness
+git -C "$LIVE_REPO" worktree add --detach "$REPRO_ROOT" origin/codex/h100-docs-bf16-model-readiness
 ```
 
-Pythonは3.10.12以上の3.10系。新規venv用interpreterは既定 `python3.10`、必要なら `--python /usr/bin/python3.10`。既存venvを再作成せず、システムPythonには導入しない。public PyPI／PyTorch配布元／固定commitのGitHubから取得する。
+fetch／worktree追加はGit metadataを更新するが、稼働中worktreeのtracked codeをcheckoutし直さない。既存tmuxへsend-keys、kill、再起動はしない。今回の新コードを評価するときは、新しいprocessと出力先を使う。
 
-モデル側はTorch 2.2.0+cu121、vision 0.17.0+cu121、audio 2.2.0+cu121。物理側はTorch 2.5.1+cpu。両方ともNumPy 1.26.4、Robosuite 1.4.1、MuJoCo 3.3.2。**旧LIBERO requirementsやOFTの全学習用pyprojectを追加導入しない**。専用Transformers forkを通常版で上書きしない。flash-attnビルドは不要。
+## 3. SSH再接続後・新しいtmux paneでの環境変数
 
-setupはlockのSHAとsource rootをvenv内に記録する。同じ構成で再実行すればpip checkとversion／VCS commit検査だけを行う。途中失敗は同じlockで再開できる。異なるlock・role・source rootなら別venvを要求する。各試行のpip report／freezeは `$STATE/model-*/` または `$STATE/simulator-*/`、pip cacheは `$STATE/pip-cache`。古い試行は自動削除しない。
-
-ビルドはpip 25.3の `--build-constraint` 付きPEP 517分離環境で行います。ビルド用setuptools 77.0.3／wheel 0.45.1／packaging 24.2と、実行venvのsetuptools 70.0.0／wheel 0.43.0は別です。build constraintsは要求されたツールに適用され、未要求のツールを追加導入するものではありません。各試行の `build-profile.json` と `pip-install.log` に設定と実際のビルドログを保存し、失敗時にも残します。
-
-lockを意図的に更新するときだけ `tools/h100/resolve_locks.sh` を使う（生成時uv 0.13.5）。通常のsetupでは再解決しない。全推移versionを固定しているが、wheel hash／OS共有ライブラリは固定外。
-
-## 3. LIBEROパスとimportの確認（重みロードなし）
+activate状態やexportはSSH再接続で維持されない。tmux serverが以前の環境を引き継ぐ場合もあるので、新paneでも再設定する。
 
 ```bash
-export LIBERO_CONFIG_PATH="$STATE/libero-config"
+export LAB_ROOT="$HOME/vla-reproduction"
+export REPRO_ROOT="$LAB_ROOT/vla-reproduction-review"
+export BRIDGE_ROOT="$REPRO_ROOT/openvla-oft"
+export MODEL_VENV="$LAB_ROOT/.venv-oft-h100"
+export SIM_VENV="$LAB_ROOT/.venv-libero-h100"
+export STATE="$LAB_ROOT/h100-state"
+export RUNS="$LAB_ROOT/h100-runs"
 export HF_HOME="$STATE/huggingface"
-export MPLCONFIGDIR="$STATE/matplotlib"
-export NUMBA_CACHE_DIR="$STATE/numba"
-export MESA_SHADER_CACHE_DIR="$STATE/mesa"
+export LIBERO_CONFIG_PATH="$STATE/libero-config-review"
+export MPLCONFIGDIR="$STATE/matplotlib-review"
+export NUMBA_CACHE_DIR="$STATE/numba-review"
+export MESA_SHADER_CACHE_DIR="$STATE/mesa-review"
 export PYTHONHASHSEED=7
-export MUJOCO_GL=osmesa
-export PYOPENGL_PLATFORM=osmesa
-
-"$SIM_VENV/bin/python" "$REPO/openvla-oft/tools/configure_libero_paths.py" \
-  --libero-root "$REPO/LIBERO/libero/libero" --config-dir "$LIBERO_CONFIG_PATH"
-"$MODEL_VENV/bin/python" "$REPO/tools/h100/check_runtime.py" --output "$STATE/inventory-model-01.json"
-"$SIM_VENV/bin/python" "$REPO/tools/h100/check_runtime.py" --output "$STATE/inventory-simulator-01.json"
-"$MODEL_VENV/bin/python" "$REPO/tools/h100/check_imports.py" --role model --output "$STATE/import-model-01.json"
-"$SIM_VENV/bin/python" "$REPO/tools/h100/check_imports.py" --role simulator --output "$STATE/import-simulator-01.json"
+# 新sourceを既存venvの.pthより優先。既存venvの.pthは書き換えない。
+export PYTHONPATH="$BRIDGE_ROOT:$REPRO_ROOT/LIBERO"
+# 実際に生成済みのmanifestパスへ合わせる。新規DLはしない。
+export CHECKPOINT_MANIFEST="$STATE/spatial-checkpoint-01.json"
+test -f "$CHECKPOINT_MANIFEST"
 ```
 
-config生成は既存ファイルを保存する。既存configが別worktreeを指すなら新しいconfig-dirを選ぶ。setupが両source rootを `.pth` に登録するので任意のcwdで利用できる。手動環境では `PYTHONPATH="$REPO/LIBERO:$REPO/openvla-oft"` が必要。
+モデルloaderのcode同期はcwdにも依存するので、OFT起動前は `cd "$BRIDGE_ROOT"`。今回のreview worktreeに既存venvを指定して **setup --applyを再実行しない**。venvの所有stampは元source rootを記録しており、異なるsource rootを拒否する設計。上のPYTHONPATHを使う読み取り専用の再利用と、所有stampを伴う環境構築は別である。
 
-`check_imports.py` はプロセス内のCUDAを隠し、offlineでimport・専用fork・chunk8を確認する。GPU／重みの検証ではない。`check_runtime.py` の既定動作はTorchをimportせず、package metadata、nvidia-smi、nvccを読み取るだけ。
+依存を作り直す必要がある場合は、稼働processを使わない別venv・別STATEで[build profile](../../../deploy/h100/README.md)を準備する。runtime lockはe0e97eeから変更なし。pip25.3の分離ビルドと固定constraintsを使用し、[evdev再開手順](H100_BUILD_RECOVERY_JA.md)は将来の停止済み環境向けに参照する。システムPython・driver・Toolkitを変更しない。
 
-OSMesaがなければ勝手にaptを実行しない。管理済みライブラリ／コンテナを管理者に確認する。EGLを使う場合はGPU許可とdevice指定が必要であり、この段階では停止してよい。
-
-## 4. モデル容量の確認と固定revisionの取得（GPU計算なし）
-
-2026-11-13にpublic HF metadataで存在を確認したrevisionを使う。まず計画だけを表示し、必要容量とquotaを確認する。
+## 4. まず投入済みtmuxテストの結果を読む
 
 ```bash
-"$MODEL_VENV/bin/python" "$REPO/tools/h100/prepare_checkpoint.py" \
-  --revision 6d0231af0e48c5985f1ff86908f4674b84bc049b --cache-dir "$HF_HOME/hub"
-
-# 容量確認後。16GiBはDL上限で、実測VRAM量ではない。
-"$MODEL_VENV/bin/python" "$REPO/tools/h100/prepare_checkpoint.py" \
-  --revision 6d0231af0e48c5985f1ff86908f4674b84bc049b --cache-dir "$HF_HOME/hub" \
-  --download --max-download-gib 16 --reserve-free-gib 5 --manifest "$STATE/spatial-checkpoint-01.json"
+tmux ls
+# 実在するsession名を指定する。存在確認だけで再投入しない。
+tmux capture-pane -p -t SESSION_NAME -S -100
+# 元のテストで指定した実際のログ／出力dirを確認する。
+tail -n 80 /path/to/existing-test.log
 ```
 
-既定model IDは `moojink/openvla-7b-oft-finetuned-libero-spatial`。rootのmerged safetensors、action head、proprio projector、tokenizer、設定、コードを取得し、学習用LoRA副本を除外する。APIの個々のbytes、LFS情報、解決済みrevisionをmanifestに記録。上限超過・サイズ不明・空き不足は停止する。4bitでも元の重みを取得する。
+tmux sessionが消えたこと、ログファイルがあること、`policy_metadata.json` があることだけでは完了としない。CUDA tensor testは正常exitと `gpu_test.pass=true`、ロードは正常exitと最終 `model_loaded: true` を確認する。`--observation` 付きならprediction checkと精度probeも確認する。元のコマンドがexit codeを保存していない場合は「不明」のまま残し、Traceback／OOM／CUDA／bnb errorと最終markerを照合する。結果不明のまま同名runを上書きしない。
 
-manifestは新しいファイル名が必要。転送失敗時は同じrevision/cacheで再実行しHF cacheを再利用する。snapshotは直接ロードせず、launcherが新しい結果dir内に実行用viewを作る。重みはsymlink、loaderが変更するJSON／Pythonはcopyする。トークンをコマンド・結果・Gitに書かない。
+tmuxは端末切断対策であり、GPUを予約・順番待ちさせるものではない。高負荷GPUに投入したテストのRTTを比較用校正に使わない。
 
-ローカルviewでは既存loaderがリポジトリ側のmodel codeを同期するため、HF IDを直接使った過去の経路と実行コードが異なる場合がある。revisionだけでなく実行後code hashも比較し、GPU差の検証では4070側も同じlauncherで再測定する。
+## 5. GL検査を分ける
 
-## 5. GPU利用許可後：H100の最小演算
+| backend | 意味・今回の状態 |
+|---|---|
+| osmesa | CPUソフトウェア描画。研究室では共有ライブラリ未検出、現状使用不可 |
+| egl | ヘッドレスGL。NVIDIA GPUまたはMesaを使う。共有ライブラリ検出だけではcontext生成・描画の成功は不明 |
+| glfw | 通常はdisplay／window-systemが必要。モデルhelperのimportには成功したが、offscreen描画は未検証 |
 
-研究室の運用で**利用GPUと時間枠を確保した後だけ**実行。以下の `1` は割り当てられたindexまたはUUIDへ置き換える。2枚占有やGPU 0の自動選択はしない。
+重み／GPUを使わないimport検査は現在の研究室条件に合わせてglfwで行う。
 
 ```bash
-export CUDA_VISIBLE_DEVICES=1
-"$MODEL_VENV/bin/python" "$REPO/tools/h100/check_runtime.py" \
-  --tensor-test --gpu-authorized --output "$STATE/h100-tensor-01.json"
+export MUJOCO_GL=glfw
+export PYOPENGL_PLATFORM=glx
+"$SIM_VENV/bin/python" "$BRIDGE_ROOT/tools/configure_libero_paths.py" \
+  --libero-root "$REPRO_ROOT/LIBERO/libero/libero" --config-dir "$LIBERO_CONFIG_PATH"
+"$MODEL_VENV/bin/python" "$REPRO_ROOT/tools/h100/check_imports.py" --role model --output "$RUNS/import-model-review-01.json"
+"$SIM_VENV/bin/python" "$REPRO_ROOT/tools/h100/check_imports.py" --role simulator --output "$RUNS/import-sim-review-01.json"
 ```
 
-GPU名・認識したVRAM bytes・compute capability・BF16対応・Torch／CUDA build／CUDA runtime package／cuDNN、nvidia-smiのdriverを確認。32×32のBF16演算のみ。申告値を測定値として補完しない。`nvidia-smi` のCUDA対応版、nvcc版、TorchのCUDA buildは別情報。
+不足ライブラリは管理者へ確認する。sudo／apt／driver変更で自動修復しない。`check_simulator.py` と `run_one_task.py` はosmesaまたは明示許可したeglを受け付け、glfwの描画成功を仮定しない。
 
-## 6. MuJoCo初期化・native観測取得
+## 6. 単一GPU割当と、EGLの実描画
 
-CPU OSMesaが利用できる場合：
-
-```bash
-"$SIM_VENV/bin/python" "$REPO/tools/h100/check_simulator.py" --output-dir "$RUNS/simulator-01"
-```
-
-EGLなら割当GPUとEGL deviceの対応を確認し、両processで以下を設定する。**CUDA_VISIBLE_DEVICESだけではEGLのGPUを制限できない**。UUID選択でEGL番号対応が不明ならOSMesaまたは管理者確認。
+read-onlyの `nvidia-smi` で使用状況を確認しても割当にはならない。研究室のGPU・時間枠の利用承認を先に確保する。以下のindexは実際の割当に合わせる。2枚占有しない。
 
 ```bash
+nvidia-smi --query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total --format=csv
+# ここからは割当済みの場合だけ。CUDAの可視番号とEGLの実device対応を確認する。
 export CUDA_VISIBLE_DEVICES=1
 export MUJOCO_EGL_DEVICE_ID=1
 export MUJOCO_GL=egl
 export PYOPENGL_PLATFORM=egl
-"$SIM_VENV/bin/python" "$REPO/tools/h100/check_simulator.py" \
-  --gpu-authorized --output-dir "$RUNS/simulator-01"
+"$MODEL_VENV/bin/python" "$REPRO_ROOT/tools/h100/check_runtime.py" \
+  --tensor-test --gpu-authorized --output "$RUNS/tensor-review-01.json"
+"$SIM_VENV/bin/python" "$REPRO_ROOT/tools/h100/check_simulator.py" \
+  --gpu-authorized --output-dir "$RUNS/simulator-review-01"
 ```
 
-Spatial task0／init state0で数tickを進め、raw observation NPZとJSONを保存する。policy成功試行ではない。初期state hash、画像形状、dtを確認する。
+CUDA_VISIBLE_DEVICESだけではEGLのGPUは制限できない。helperは同じ数値indexを要求するが、EGL側の列挙対応は実機で確認する。UUID／MIGとEGL番号の対応が不明なら管理者に確認する。成功時のnative RGB形状、初期state hash、tick／dtと `observation.npz` を確認する。
 
-## 7. 重みロード、その後1回の推論
+## 7. 既存checkpointと4bit／BF16
+
+取得済みmodel IDは `moojink/openvla-7b-oft-finetuned-libero-spatial`、revisionは `6d0231af0e48c5985f1ff86908f4674b84bc049b`。20ファイル／15,454,691,186 bytesは依頼者報告。manifestのsnapshot、revision、ファイル一覧を確認し **prepare_checkpoint --downloadを再実行しない**。
+
+`serve_oft.py` はofflineで既存snapshotを参照し、runごとに設定・コードをcopy、重みをsymlinkしたviewを作る。重みの二重コピー／再取得は不要。4bitとBF16は同じmanifestを使い、別process・metadata・出力先で比較する。[精度の監査と受け入れ条件](OFT_PRECISION_JA.md)を参照。
 
 ```bash
-"$MODEL_VENV/bin/python" "$REPO/tools/h100/serve_oft.py" \
-  --manifest "$STATE/spatial-checkpoint-01.json" --precision 4bit --gpu-authorized \
-  --load-only --output-dir "$RUNS/load-4bit-01"
-
-"$MODEL_VENV/bin/python" "$REPO/tools/h100/serve_oft.py" \
-  --manifest "$STATE/spatial-checkpoint-01.json" --precision 4bit --gpu-authorized \
-  --load-only --observation "$RUNS/simulator-01/observation.npz" --output-dir "$RUNS/predict-4bit-01"
+cd "$BRIDGE_ROOT"
+# 最初はロードのみ。4bit確認後にbf16へ進む。各出力名は未使用名にする。
+"$MODEL_VENV/bin/python" "$REPRO_ROOT/tools/h100/serve_oft.py" \
+  --manifest "$CHECKPOINT_MANIFEST" --precision 4bit --gpu-authorized \
+  --load-only --output-dir "$RUNS/load-4bit-review-01"
+"$MODEL_VENV/bin/python" "$REPRO_ROOT/tools/h100/serve_oft.py" \
+  --manifest "$CHECKPOINT_MANIFEST" --precision bf16 --gpu-authorized \
+  --load-only --observation "$RUNS/simulator-review-01/observation.npz" \
+  --output-dir "$RUNS/predict-bf16-review-01"
 ```
 
-actual 4bit flag、component dtype、quantization config、attention実装、chunk8、revision、実行コードhash、GPU割当／実測メモリを記録する。`one_prediction.npy` が有限 `(8,7)` であることを検査。TensorFlowはCPUに限定。暗黙DLはoffline設定で抑止する。
+## 8. tmuxで新しいprobeを実行し、exit codeを残す
 
-seed設定は既存local evaluatorの `set_seed_everywhere` を使用し、cuDNN deterministic／benchmark、TF32等の実際の設定も保存する。Pythonのhash seedは起動前の値を記録するため、上の `PYTHONHASHSEED=7` を両端末に設定する。完全なbit単位の決定性を保証する設定ではない。
-
-BF16は別dir・`--precision bf16` で後から確認する。まず4bit条件の受け入れを完了させる。
-
-## 8. 1タスク1試行：同期、その後非同期とOverlap
-
-端末Aでserverを前面起動する。loopbackが既定、Ctrl-Cで終了する。
+既存sessionは触らず、未使用名で `tmux new-session -s oft-review-probe`。そのpaneでも節3と割当済みの節6の変数を設定する。GPU利用許可後、次の例は新しい出力親dirを作れた場合だけ実行する。
 
 ```bash
-"$MODEL_VENV/bin/python" "$REPO/tools/h100/serve_oft.py" \
-  --manifest "$STATE/spatial-checkpoint-01.json" --precision 4bit --gpu-authorized \
-  --seed 7 --output-dir "$RUNS/server-4bit-01" --port 8000
+cd "$BRIDGE_ROOT"
+OUT="$RUNS/tmux-bf16-review-01"
+if mkdir "$OUT"; then
+  set +e
+  set -o pipefail
+  "$MODEL_VENV/bin/python" "$REPRO_ROOT/tools/h100/serve_oft.py" \
+    --manifest "$CHECKPOINT_MANIFEST" --precision bf16 --gpu-authorized \
+    --load-only --output-dir "$OUT/model" 2>&1 | tee "$OUT/console.log"
+  probe_status=${PIPESTATUS[0]}
+  printf '%s\n' "$probe_status" > "$OUT/exitcode"
+fi
 ```
 
-端末BにもREPO／venv／LIBERO_CONFIG_PATH／描画関連の変数を設定。OSMesaならsimulatorはGPU不要だが、`--execute` はserverのGPU推論を呼ぶため明示フラグが必要。
+Ctrl-b dでdetach、再接続は `tmux attach -t oft-review-probe`。新しいSSH端末でも変数を再設定し、exitcodeが0、console末尾がmodel_loaded、precision_auditにissueがないことを確認する。OOM等で失敗したdirは残し、次は別名。run中にcode／venvを切り替えない。
+
+## 9. 1タスク → 同期／非同期 → Overlap
+
+端末A：割当・描画の確認後に前面起動。seed7、loopback、既存serverと競合しないportを選ぶ。
 
 ```bash
-# 計画表示だけ。接続・描画・推論・ファイル生成はしない。
-"$SIM_VENV/bin/python" "$REPO/tools/h100/run_one_task.py" \
-  --mode sync --output-dir "$RUNS/spatial-sync50-4bit-01"
-
-"$SIM_VENV/bin/python" "$REPO/tools/h100/run_one_task.py" \
-  --mode sync --output-dir "$RUNS/spatial-sync50-4bit-01" --execute --gpu-authorized
-
-# 同じserverを維持し、同じtask/seed/budgetで非同期を確認。
-"$SIM_VENV/bin/python" "$REPO/tools/h100/run_one_task.py" \
-  --mode async --overlap 0.10 --output-dir "$RUNS/spatial-async50-p010-4bit-01" --execute --gpu-authorized
+cd "$BRIDGE_ROOT"
+"$MODEL_VENV/bin/python" "$REPRO_ROOT/tools/h100/serve_oft.py" \
+  --manifest "$CHECKPOINT_MANIFEST" --precision 4bit --seed 7 --gpu-authorized \
+  --port 8010 --output-dir "$RUNS/server-4bit-review-01"
 ```
 
-標準 `v2_virtual50` はperiod50ms／env dt2ms／hold_target／boundary_before_dispatch／chunk8／native_on_request／sensor2ms／warmup2回。仮想150秒が上限で、task成功で早期終了。**ホスト実行時間の150秒上限ではない**。割当終了までに余裕がなければ開始しない。`--virtual-budget-sec 2` は短い配線確認用で、成功率評価には使わない。
-
-新dirに以下を保存する。既存dirの再利用は拒否。エラー時の不完全dirも残すので、ログ確認後は別名で再試行する。
-
-- `migration_run.json`：simulatorの環境／Git情報、実行コマンド、描画backend、割当指定。
-- `benchmark/configuration.json`：全評価設定とserver metadata。model ID／revision／精度／GPU／driver／Torch／CUDA情報を含む。
-- `benchmark/{episodes,inference_requests,action_trace}.csv`：既存の各指標。
-- `benchmark/virtual_timing_audit.json`：既存 `verify_virtual_timing` の結果。
-- `benchmark/task_equal_summary.json`：仮想時間・task等重み集計。
-- 同期のみ `benchmark/calibration_summary.json`：episode最大RTTの平均とEq.5周期候補。**1task1trialのpilot値**で、50ms固定評価の周期は変更しない。
-
-監査の再実行にも新しい出力名を使う。
+端末B：同じ変数・描画設定を再設定。標準wrapperはSpatial task0／trial1回／period50ms／env2ms／virtual150秒上限。壁時計150秒の終了保証ではない。
 
 ```bash
-"$SIM_VENV/bin/python" -m beyond_eval.verify_virtual_timing \
-  "$RUNS/spatial-sync50-4bit-01/benchmark" --output "$RUNS/audit-sync50-rerun-01.json"
+# 最初はplanのみ。接続／描画／GPU推論なし。
+"$SIM_VENV/bin/python" "$REPRO_ROOT/tools/h100/run_one_task.py" \
+  --policy-url ws://127.0.0.1:8010 --mode sync --output-dir "$RUNS/sync50-4bit-review-01"
+# 割当時間に余裕がある場合だけ同じコマンドに --execute --gpu-authorized を付ける。
+"$SIM_VENV/bin/python" "$REPRO_ROOT/tools/h100/run_one_task.py" \
+  --policy-url ws://127.0.0.1:8010 --mode sync --output-dir "$RUNS/sync50-4bit-review-01" --execute --gpu-authorized
+"$SIM_VENV/bin/python" "$REPRO_ROOT/tools/h100/run_one_task.py" \
+  --policy-url ws://127.0.0.1:8010 --mode async --overlap .10 \
+  --output-dir "$RUNS/async50-p010-4bit-review-01" --execute --gpu-authorized
 ```
 
-成功率0でも処理完了・契約・時刻監査は確認できるが、学習済みpolicyの再現成功とは別判定。最初の受け入れでは実重みの1試行が正常完了することを確認する。成功率の科学的比較にはtask／seed集合と反復を増やす。
+Overlap .25／.50も別runで確認する。BF16はserverも出力も別にする。1タスク1試行の同期RTTはpilotであり、suite校正ではない。50ms固定とEq.5で周期自体を変える評価を混同しない。
 
-## 9. RTX 4070 SUPERとの比較
+## 10. 結果・監査・比較
 
-```bash
-"$SIM_VENV/bin/python" "$REPO/tools/h100/compare_runs.py" \
-  /path/to/4070-recorded-run "$RUNS/spatial-sync50-4bit-01" \
-  --output "$RUNS/4070-vs-h100-conditions-01.json"
-```
+wrapper出力の `migration_run.json` は実行コマンドとsim環境、`benchmark/configuration.json` は全設定とpolicy metadata。`episodes.csv`、`inference_requests.csv`、`action_trace.csv` に成功・時間・staleness等を保存し、`virtual_timing_audit.json` と `task_equal_summary.json` を生成する。失敗でCSVがなければbenchmark.logを確認する。既存dirは上書きしない。
 
-旧runはconfiguration.jsonのあるdir、新runはwrapper出力dir。未記録値はnullのまま。旧結果のGPU型番／revision／driver／precisionを推測しない。
+`virtual_event` のphysics deadline missは非適用（空欄）で、0に補完しない。real_time_factorは仮想進行／host実行時間で、ロボット速度ではない。モデル名・precision・revision・GPU・driver・数値設定と、virtual time／wall timeを分けて読む。
 
-| 比較軸 | 固定／分離する内容 |
-|---|---|
-| GPU | 同じcommit、revision、4bit config、Torch／TF、transport／前処理、task／seedで両GPUを再測定 |
-| 精度 | 同一H100で4bit／BF16を別runにする |
-| 制御仕様 | v2と `--profile legacy_virtual50` を別runにする。legacyも過去の全設定に自動一致はしない |
-| 環境刻み | 既存の軌跡安定性監査で別検証。GPU移植に刻み差を混ぜない |
-| RTT | local-threadとWebSocketを分ける。server再起動・精度／suite変更後は同期校正し直す |
-| 時間指標 | 仮想task time同士、host wall同士を比較。virtual_eventのphysics deadline空欄を0にしない |
-
-## トラブルシューティング
-
-| 症状 | 対処 |
-|---|---|
-| unmanaged venv／lock mismatch | 削除せず新venvパスを選ぶ |
-| Python／venv module不足 | 管理済みinterpreterを確認。勝手にOSパッケージを追加しない |
-| 通常版Transformers／fork mismatch | model venvとlockを確認。旧LIBERO requirementsを導入しない |
-| NumPy／protobuf／TFDS import error | pip check、freeze、lockを確認。無条件upgradeしない |
-| OSMesa／GL／EGL不足 | inventoryのshared_librariesを確認し管理者へ。Toolkit再導入では解決しない |
-| 意図しないGPU描画 | EGL deviceの対応を確認。CUDA_VISIBLE_DEVICESだけに依存しない |
-| libero import error／対話入力 | `.pth` と専用config.yamlを確認 |
-| datasets path warning | bundled BDDL/assets/init statesで評価する。全学習datasetのDLは不要 |
-| CUDA／bnb error | allocated device、Torch cu121、driver、pip checkを確認。システムCUDAは変更しない |
-| OOM | 他利用者のprocessを止めない。割当と実測VRAMを確認し、4bit・1processから再開 |
-| config／code書換えログ | 実行view内なら既存loaderの挙動。snapshotを直接指定しない。hashを比較 |
-| quota超過 | 許可されたディスクへSTATEを移す。旧結果や他利用者のcacheを削除しない |
-| CSVなし／監査失敗 | benchmark.logを確認し新dirで再試行。モデル実行成功とは報告しない |
-| 同期／非同期で結果差 | period、overlap、RTT、staleness、hold、budget、seed、TF配置、transportを照合 |
-
-`--gpu-authorized` は割当システムそのものではない。実際の利用規則を確認した作業者が指定するためのガードである。
+旧4070 SUPERにはzero_delta／legacy_after_stepが含まれ、現行hold_target／boundary_before_dispatch・env2ms・WebSocket・TF CPU前処理・env budgetとの差がある。GPU単独差と断定せず、同じlauncher／source／manifest／精度／task・seed集合で4070側も再測定する。`compare_runs.py` は相違と未記録値を列挙する。詳しくは[アーキテクチャ](ARCHITECTURE_JA.md)と[更新監査](READINESS_UPDATE_JA.md)。

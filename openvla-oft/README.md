@@ -1,32 +1,38 @@
-# Beyond LLM §5: VLA + LIBERO
+# VLA＋LIBERO閉ループ評価
 
-4モデル切替: [H100 / Ubuntu用セットアップと評価手順](docs/reproduction/MULTI_MODEL_SERVER_JA.md)。`--model`と`--policy-url`でGR00T N1.6、π0.5、OpenVLA-OFT、Cosmos-Policyを選択できます。実モデルのGPU検証は別途必要です。
+評価入口は [`python -m beyond_eval.run_benchmark`](beyond_eval/run_benchmark.py) です。全体構成は[ルートREADME](../README.md)、コードを学ぶ入口は[ARCHITECTURE_JA](docs/reproduction/ARCHITECTURE_JA.md)です。
 
-現在の入口は`python -m beyond_eval.run_benchmark`です。旧Stageノートは過去の条件を説明しており、現行仕様は[CONTROL_CONTRACT_V2_JA.md](docs/reproduction/CONTROL_CONTRACT_V2_JA.md)を参照してください。
+## 実行経路
 
-既定の`virtual_event`は、実測推論時間を仮想時刻へ反映する因果的な閉ループです。`hold_target`で前回OSC目標を保持し、`boundary_before_dispatch`で残りm行動を消費する前に先読みします。原論文の未公開実装と同一であることを主張するものではありません。
+- H100のOpenVLA-OFT：[`serve_oft.py`](../tools/h100/serve_oft.py) と [`run_one_task.py`](../tools/h100/run_one_task.py)。モデル／シミュレータは別venv、取得済みmanifestを再利用。
+- 他モデル：既存 [`serving.server`](beyond_eval/serving/server.py) を各upstreamの固定source root／独立venvから起動し、同じ評価器へ `--model` と `--policy-url` で接続。
+- `--policy-url` を省略する旧ローカルOFT経路は4bit固定。**BF16比較にはH100 launcherを使います。**
+
+H100 1タスクwrapperはperiod50ms／env2ms／chunk8／hold_target／boundary_before_dispatch／virtual_event、仮想150秒のenv budgetです。CLI本体の既定周期は300msなので、wrapper以外では **50msを明示**してください。
 
 ```bash
-cd openvla-oft
-python -m unittest discover -s beyond_eval/tests -v
-
-# 新しい条件では新しい出力先と同期RTT校正を使用する。
-python -m beyond_eval.run_benchmark \
-  --mode sync --timeline virtual_event --env-step-ms 2 \
-  --step-budget env --max-steps 75000 --num-tasks 10 --trials 5 \
-  --output-dir beyond_eval/results/v2_sync_2ms --no-save-video
-
-python overlap_sweep.py \
-  --overlaps 0.10 0.25 0.50 --timeline virtual_event --env-step-ms 2 \
-  --step-budget env --max-steps 75000 --num-tasks 10 --trials 5 \
-  --calibrate-from-sync-dir beyond_eval/results/v2_sync_2ms \
-  --output-root beyond_eval/results/v2_sweep_2ms --no-save-video
+# 設定済みSIM_VENVと環境変数を使用。下は計画表示のみ。
+"$SIM_VENV/bin/python" "$REPRO_ROOT/tools/h100/run_one_task.py" \
+  --mode sync --output-dir "$RUNS/spatial-sync50-4bit-review-01"
 ```
 
-上はSpatialチェックポイント、仮想150秒の例です。スイート変更時は対応する`--suite`と`--checkpoint`を指定します。環境刻みを変える場合、`--max-steps`も同じ物理時間になるよう変更します。安定化は省略時500 msです。モデル重みは現状4bitのままで、論文の非量子化・compile条件の同一性は別途検証が必要です。
+変数、GPU割当、描画、tmux、ログ確認は[H100_SETUP_JA](docs/reproduction/H100_SETUP_JA.md)へ。研究室のd1a5db3 worktreeと稼働中tmuxを変更せず、新しいreview worktreeで準備します。
 
-[既存結果の再集計](docs/reproduction/validation_v2/recalculated/README.md)は旧制御方式で収集したデータです。成功時間は仮想時間・タスク等重みで修正しています。
+## 正しく比較するために
 
-`tools/run_multisuite_{night,pilot5,4090_periods}.py`は旧結果の継続・比較用で、明示的に旧保持と`legacy_after_step`を使用します。新制御の検証には上記入口を使用してください。
+`virtual_event` は実測推論pipeline時間を仮想時間へ反映し、原著の未公開実装との同一性は主張しません。[制御契約](docs/reproduction/CONTROL_CONTRACT_V2_JA.md)で保持と先読みを定義しています。
 
-元OpenVLA-OFTのセットアップとモデル利用法は[SETUP](redme/SETUP.md)、[LIBERO](redme/LIBERO.md)、[ALOHA](redme/ALOHA.md)を参照してください。
+4bit／BF16は別runとし、全componentのBF16化はdtype監査を見て判断します。[精度監査](docs/reproduction/OFT_PRECISION_JA.md)にロード指定とCPUで確認した範囲を記載しています。
+
+[4モデル準備表](docs/reproduction/MULTI_MODEL_SERVER_JA.md)には、固定revision、checkpoint、Python／CUDA、現行driverの制約、共通1タスクコマンドを掲載。4モデルの重み・H100実推論を検証済みとはしていません。
+
+## CPUテストと旧結果
+
+```bash
+python -m unittest discover -s beyond_eval/tests -v
+python -m unittest discover -s ../tools/h100/tests -v
+```
+
+precisionテストはCPU Torchが必要です。依存がなければskipとして報告し、合格扱いしません。[再集計](docs/reproduction/validation_v2/recalculated/README.md)は旧制御で収集したデータです。`tools/run_multisuite_{night,pilot5,4090_periods}.py` も旧方式の継続用で、新規v2実験とは分離します。
+
+元OFTの資料：[SETUP](redme/SETUP.md)、[LIBERO](redme/LIBERO.md)、[ALOHA](redme/ALOHA.md)。一括導入を固定済みH100 venvや他モデルのvenvへ重ねないでください。

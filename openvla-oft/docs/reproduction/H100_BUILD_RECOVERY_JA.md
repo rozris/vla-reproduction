@@ -1,5 +1,7 @@
 # evdevビルド修正と、途中失敗したH100用venvの再開
 
+2026-11-18追記：研究室でsetup完了、既存worktree／tmuxが稼働中または終了確認待ちと報告されています。現在の作業で以下のbranch切替・applyを実行せず、[新review worktreeの手順](H100_SETUP_JA.md)を使ってください。以下は停止済み環境の回復手順です。
+
 2026-11-16。対象は `e0e97ee` で `setup_h100.sh --apply` を実行し、evdev 1.9.3の `project.license` エラーになった環境。研究室H100には未接続で、実機検証は未実施。
 
 ## 原因と修正
@@ -21,7 +23,7 @@ build constraintsはビルド側が要求したツールの版を固定する。
 新しいworktreeへ移すと、既存venvの管理stampの `source_root` と一致しなくなる。**再開時はstampに記録された元のディレクトリでGitを更新する**。モデルvenv・シミュレータvenv・管理stamp・既存結果を削除しない。
 
 ```bash
-BASE=/home/natsuki/vla-reproduction
+BASE="$HOME/vla-reproduction"
 MODEL_VENV="$BASE/.venv-oft-h100"
 SIM_VENV="$BASE/.venv-libero-h100"
 STATE="$BASE/h100-state"
