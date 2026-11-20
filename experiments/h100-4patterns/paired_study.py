@@ -307,6 +307,8 @@ def main():
     parser.add_argument("--hold-stall",choices=("zero_delta","hold_target"),
                         default="zero_delta")
     parser.add_argument("--dry-run",action="store_true")
+    parser.add_argument("--preflight",action="store_true",
+                        help="Build, instrument, and syntax-check isolated evaluator with no GPU")
     args=parser.parse_args()
     if not(1<=args.tasks<=10 and 1<=args.trials<=10):
         parser.error("1<=tasks,trials<=10")
@@ -319,6 +321,19 @@ def main():
     for c in conditions:
         core.log(f"  {c['name']}, {c['mode']}, {c['overlap_pct']}, {c['control_period_ms']}ms")
     if args.dry_run:
+        return
+    if args.preflight:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="h100-paired-preflight-") as temporary_dir:
+            overlay = Path(temporary_dir)/"overlay"
+            core.build(core.REPO,overlay)
+            add_start_fingerprints(overlay)
+            contract=subprocess.run(
+                [str(core.BASE/".venv-libero-h100/bin/python"),
+                 str(Path(__file__).with_name("verify_controller_contract.py"))],
+                capture_output=True,text=True,check=True)
+            core.log("PREFLIGHT PASS: overlay fingerprint injection + Python syntax")
+            core.log("PREFLIGHT PASS: "+str(json.loads(contract.stdout)["tests"])+" controller contract tests")
         return
     if os.environ.get("H100_GPU_AUTHORIZED")!="YES":
         raise SystemExit("Explicit university GPU allocation authorization required.")
