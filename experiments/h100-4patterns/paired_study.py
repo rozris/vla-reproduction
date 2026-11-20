@@ -54,8 +54,10 @@ def add_start_fingerprints(overlay: Path):
         'np.ascontiguousarray(initial_states[trial_id]).tobytes()).hexdigest(),',
     )
     controller = overlay / "beyond_eval" / "virtual_controller.py"
-    change_exact(controller, "from dataclasses import dataclass\n",
-                 "from dataclasses import dataclass\nimport hashlib\n")
+    # build_overlay.py already rewrites this import to include replace.
+    # Match the generated overlay rather than the pinned upstream source.
+    change_exact(controller, "from dataclasses import dataclass, replace\n",
+                 "from dataclasses import dataclass, replace\nimport hashlib\n")
     change_exact(
         controller, "    latest_obs = obs\n",
         "    latest_obs = obs\n"
