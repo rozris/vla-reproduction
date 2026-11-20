@@ -189,10 +189,42 @@ def episode_summary(batch: Path, jobs: list[dict], tasks: int, trials: int, phas
             "mean_stalls": core.avg(all_episodes, "stalled_control_opportunities"),
             "mean_inference_ms": core.avg(all_episodes, "mean_inference_ms"),
             "mean_staleness_ms": core.avg(all_episodes, "mean_staleness_ms"),
-            "hold_between": "hold_target", "hold_stall": "zero_delta",
+            "hold_between": "hold_target",
+            "hold_stall": all_episodes[0].get("hold_stall", ""),
             "complete": len(all_episodes) == tasks * trials,
         })
-    for label,records in [("paired_episodes.csv",all_rows),("paired_summary.csv",summary)]:
+    # One-to-one within the same trial, fixed period, and initial state.
+    paired = []
+    indexed = {(r["group"], r["condition"], r["task_id"], r["trial"]):r for r in all_rows}
+    fixed_syncs = [r for r in all_rows if r["group"] == "fixed" and r["mode"] == "sync"]
+    for baseline in fixed_syncs:
+        prefix = "fixed_" + str(float(baseline["period_ms"])).rstrip("0").rstrip(".") + "ms"
+        for pct in PCTS:
+            candidate = indexed.get(("fixed",prefix+"_async_p"+str(pct),
+                                     baseline["task_id"],baseline["trial"]))
+            if candidate is None:
+                continue
+            if candidate["initial_state_sha256"] != baseline["initial_state_sha256"]:
+                raise RuntimeError("Mismatched initial state in paired analysis")
+            def asbool(x):
+                return str(x).lower() in ("true","yes","1")
+            paired.append({
+                "period_ms": baseline["period_ms"],
+                "task_id": baseline["task_id"],"trial": baseline["trial"],
+                "overlap_pct": pct,
+                "sync_success": asbool(baseline["success"]),
+                "async_success": asbool(candidate["success"]),
+                "success_difference_async_minus_sync":
+                    int(asbool(candidate["success"]))-int(asbool(baseline["success"])),
+                "sync_stalls":baseline["stalled_control_opportunities"],
+                "async_stalls":candidate["stalled_control_opportunities"],
+                "sync_staleness_ms":baseline["mean_staleness_ms"],
+                "async_staleness_ms":candidate["mean_staleness_ms"],
+                "initial_state_sha256":baseline["initial_state_sha256"],
+            })
+    for label,records in [("paired_episodes.csv",all_rows),
+                          ("paired_summary.csv",summary),
+                          ("fixed_period_pairwise.csv",paired)]:
         if records:
             with (batch/label).open("w",newline="",encoding="utf-8") as f:
                 w=csv.DictWriter(f,fieldnames=list(records[0]))
@@ -201,10 +233,30 @@ def episode_summary(batch: Path, jobs: list[dict], tasks: int, trials: int, phas
                      for key, vals in initial_hashes.items() if len(vals)!=1 or "" in vals]
     image_changes = [dict(group=key[0],task_id=key[1],trial=key[2],hashes=sorted(vals))
                      for key, vals in first_images.items() if len(vals)>1]
+    eef_spreads = []
+    for key,values in first_eefs.items():
+        vectors = []
+        for condition,value in values:
+            try:
+                v=json.loads(value)
+                if len(v)==3 and all(isinstance(x,(int,float)) for x in v):
+                    vectors.append((condition,v))
+            except (ValueError,TypeError):
+                pass
+        max_distance=0.0
+        for i in range(len(vectors)):
+            for j in range(i+1,len(vectors)):
+                max_distance=max(max_distance,math.sqrt(sum(
+                    (a-b)**2 for a,b in zip(vectors[i][1],vectors[j][1]))))
+        if vectors:
+            eef_spreads.append({"group":key[0],"task_id":key[1],
+                                "trial":key[2],"comparisons":len(vectors),
+                                "max_position_difference_m":round(max_distance,8)})
     report = {
         "same_libero_initial_states": not discrepancies,
         "initial_state_mismatch": discrepancies,
         "post_stabilization_camera_mismatch": image_changes,
+        "post_stabilization_eef_spread": eef_spreads,
         "post_stabilization_eef_samples": {
             f"{key[0]}/{key[1]}/{key[2]}": values
             for key,values in first_eefs.items()
