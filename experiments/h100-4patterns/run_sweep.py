@@ -12,8 +12,10 @@ from build_overlay import build, PIN
 BASE=Path("/home/natsuki/vla-reproduction")
 REPO=BASE/"vla-reproduction-h100-port"
 RUNS=BASE/"h100-runs"
-GPU=1
-UUID="GPU-b0d51d59-4a63-409b-02d3-43791d745be3"
+GPU=0
+GPU_UUIDS={0:"GPU-42b71344-e33b-7098-6a17-316832e40bd3",
+           1:"GPU-b0d51d59-4a63-409b-02d3-43791d745be3"}
+UUID=GPU_UUIDS[GPU]
 PAPER={10:223.0,25:111.5,50:55.8}
 OVERLAPS=(10,25,50)
 RUNNING=[]
@@ -62,14 +64,14 @@ def idle(seconds=10):
             if usage<=10 and not pids:
                 if since is None:
                     since=time.monotonic()
-                    log("GPU1 <=10% with zero compute PID; starting 10s idle timer")
+                    log("GPU"+str(GPU)+" <=10% with zero compute PID; starting 10s idle timer")
                 if time.monotonic()-since>=seconds:
-                    log("GPU1 idle window satisfied")
+                    log("GPU"+str(GPU)+" idle window satisfied")
                     return
             else:
                 since=None
                 if time.monotonic()-notice>60:
-                    log("Waiting GPU1: util="+str(usage)+"%, compute PIDs="+str(sorted(pids)))
+                    log("Waiting GPU"+str(GPU)+": util="+str(usage)+"%, compute PIDs="+str(sorted(pids)))
                     notice=time.monotonic()
         except Exception as e:
             since=None
@@ -97,11 +99,11 @@ class Sweep:
         self.simpy=BASE/".venv-libero-h100/bin/python"
         self.state=BASE/"h100-state"
         self.env=os.environ.copy()
-        self.env.update(CUDA_VISIBLE_DEVICES="1",PYTHONHASHSEED="7",
+        self.env.update(CUDA_VISIBLE_DEVICES=str(GPU),PYTHONHASHSEED="7",
             HF_HOME=str(self.state/"huggingface"),
             LIBERO_CONFIG_PATH=str(self.state/"libero-config"))
         self.simenv=self.env.copy()
-        self.simenv.update(MUJOCO_GL="egl",PYOPENGL_PLATFORM="egl",MUJOCO_EGL_DEVICE_ID="1",
+        self.simenv.update(MUJOCO_GL="egl",PYOPENGL_PLATFORM="egl",MUJOCO_EGL_DEVICE_ID=str(GPU),
             PYTHONPATH=str(self.overlay)+":"+str(REPO/"openvla-oft"))
         self.modelenv=self.env.copy()
         self.modelenv.pop("PYOPENGL_PLATFORM",None)
@@ -159,7 +161,7 @@ class Sweep:
             "--model","openvla_oft","--policy-url","ws://127.0.0.1:8000",
             "--suite","libero_spatial","--seed","7","--chunk-size","8",
             "--timeline","virtual_event","--env-step-ms","2",
-            "--hold-between","zero_delta","--hold-stall","zero_delta",
+            "--hold-between","hold_target","--hold-stall","hold_target",
             "--prefetch-timing","boundary_before_dispatch",
             "--observation-mode","native_on_request","--warmup-inferences","2",
             "--sensor-latency-ms","2","--extra-transport-ms","0",
@@ -204,12 +206,32 @@ class Sweep:
                 raise RuntimeError("Wrong precision for "+jobname)
             ep=rows(out/"episodes.csv")
             if len(ep)!=self.args.trials:raise RuntimeError("Wrong episode count for "+jobname)
+            # Verify the final applied period, not just the command-line request.
+            expected_period = None
+            if "--rtt-max-ms" in more:
+                rtt_arg=float(more[more.index("--rtt-max-ms")+1])
+                overlap_arg=float(more[more.index("--overlap")+1])
+                expected_period=1.5*rtt_arg/math.ceil(8*overlap_arg)
+                if abs(float(cfg["rtt_max_ms"])-rtt_arg)>1e-7:
+                    raise RuntimeError("RTT override was not recorded")
+            elif "--control-period-ms" in more:
+                expected_period=float(more[more.index("--control-period-ms")+1])
+            if expected_period is None or abs(float(cfg["control_period_ms"])-expected_period)>1e-6:
+                raise RuntimeError("Control-period mismatch: requested "+str(expected_period)+" / recorded "+str(cfg["control_period_ms"]))
+            if cfg["hold_between"] != "hold_target" and "hold_target" not in more:
+                raise RuntimeError("Action-between hold is not target-hold in sweep "+jobname)
             check=subprocess.run([str(self.simpy),"-m","beyond_eval.verify_virtual_timing",str(out)],
                  cwd=self.overlay,env=self.simenv,capture_output=True,text=True)
-            if check.returncode!=0:raise RuntimeError("Audit failed "+jobname+": "+check.stdout[-1200:]+check.stderr[-1200:])
+            if check.returncode!=0:raise RuntimeError("Timing audit failed "+jobname+": "+check.stdout[-1200:]+check.stderr[-1200:])
+            chunks=subprocess.run([sys.executable,str(Path(__file__).with_name("verify_action_chunks.py")),str(out)],
+                capture_output=True,text=True)
+            if chunks.returncode!=0:
+                raise RuntimeError("Action-chunk audit failed "+jobname+": "+chunks.stdout[-1200:]+chunks.stderr[-1200:])
             record={"job":jobname,"episodes":len(ep),"successes":sum(map(is_success,ep)),
-                    "control_period_ms":cfg["control_period_ms"],"mode":cfg["mode"],
-                    "overlap":cfg["overlap"],"inference_clock":cfg["inference_clock"],"audit":True}
+                    "control_period_ms":cfg["control_period_ms"],"rtt_max_ms":cfg.get("rtt_max_ms"),
+                    "mode":cfg["mode"],"overlap":cfg["overlap"],"inference_clock":cfg["inference_clock"],
+                    "hold_between":cfg["hold_between"],"hold_stall":cfg["hold_stall"],
+                    "timing_audit":True,"chunk_audit":True}
             atomic(out/"_job_pass.json",record)
             event(self.batch,"job_completed",**record)
             log("DONE "+jobname+": "+str(record["successes"])+"/"+str(len(ep)))
@@ -228,7 +250,11 @@ class Sweep:
             if len(peaks)!=self.args.trials:raise RuntimeError("Calibration records missing")
             maxima.extend(peaks.values())
         self.rtt=mean(maxima)
+        if not math.isfinite(self.rtt) or self.rtt<=0:raise RuntimeError("Invalid calibrated RTT")
         atomic(self.batch/"calibration.json",{"rttmax_ms":self.rtt,"episodes":len(maxima),
+            "calibration_mode":"sync","calibration_hold_between":"hold_target",
+            "calibration_hold_stall":"hold_target","calibration_period_ms":50.0,
+            "rtt_definition":"mean(each episode max virtual_observation_to_ready_ms)",
             "period_ms":{str(p):1.5*self.rtt/math.ceil(8*p/100) for p in OVERLAPS},
             "per_episode_max_rtt_ms":maxima})
         log("H100 RTTmax="+str(self.rtt)+"ms")
@@ -252,6 +278,8 @@ class Sweep:
                         "mean_staleness_ms":avg(eps,"mean_staleness_ms"),
                         "mean_stalls":avg(eps,"stalled_control_opportunities"),
                         "mean_successful_virtual_sec":avg(wins,"virtual_task_sec"),
+                        "hold_between":"hold_target",
+                        "hold_stall":"zero_delta" if mode=="zero_delta" else "hold_target",
                         "complete":len(eps)==self.args.tasks*self.args.trials})
         if outrows:
             f=self.batch/"comparison_summary.csv"
@@ -264,9 +292,13 @@ class Sweep:
                 for treatment in ("zero_delta","freeze"):
                     name=source+"_"+treatment+"_p"+str(p)
                     for task in range(self.args.tasks):
+                        period_arg=(["--control-period-ms",str(period)] if source=="paper4090"
+                                    else ["--rtt-max-ms",str(self.rtt)])
+                        hold_stall=("zero_delta" if treatment=="zero_delta" else "hold_target")
                         self.job(name+"_t%02d"%task,"conditions/"+name+"/task_%02d"%task,
                             ["--task-id",str(task),"--mode","async","--overlap",str(p/100),
-                             "--control-period-ms",str(period),
+                             *period_arg,"--hold-between","hold_target",
+                             "--hold-stall",hold_stall,
                              "--inference-clock","freeze" if treatment=="freeze" else "replay"])
                         self.summary()
         event(self.batch,"all_complete")
@@ -275,11 +307,16 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--tasks",type=int,default=10)
     p.add_argument("--trials",type=int,default=5)
+    p.add_argument("--gpu",type=int,default=0,choices=(0,1),
+                   help="Authorized physical GPU index (0 or 1)")
     p.add_argument("--dry-run",action="store_true")
     args=p.parse_args()
     if not (1<=args.tasks<=10 and 1<=args.trials<=10):p.error("Tasks and trials must be 1..10")
     log("PLAN: "+str(args.tasks)+" tasks x "+str(args.trials)+" trials; total="+str(13*args.tasks*args.trials)+" episodes")
     if args.dry_run:return
+    global GPU,UUID
+    GPU=args.gpu
+    UUID=GPU_UUIDS[GPU]
     if os.environ.get("H100_GPU_AUTHORIZED")!="YES":
         raise SystemExit("GPU allocation approval required (H100_GPU_AUTHORIZED=YES)")
     if port_open():raise RuntimeError("Port 8000 occupied; stop previous OWN server first")
@@ -299,10 +336,13 @@ def main():
         "source_commit":PIN,"precision":"bf16","quantized":False,
         "suite":"libero_spatial","tasks":args.tasks,"trials":args.trials,
         "periods_paper4090_ms":PAPER,"overlaps_pct":OVERLAPS,
-        "gpu_index":GPU,"gpu_uuid":UUID,
-        "replay":"Measured inference replayed on virtual clock; zero_delta during stalls",
-        "freeze":"Counterfactual no virtual time advance during model inference",
-        "warning":"Not literal paper runtime; GPU must be formally allocated"})
+        "gpu_index":GPU,"gpu_uuid":UUID,"chunk_size":8,
+        "hold_between":"hold_target",
+        "stall_zero_delta":"zero_delta at action-queue stall only; target held between control deadlines",
+        "calibration":"sync 50ms target/target; mean per-episode max RTT; Eq.5 scheduler",
+        "replay":"Measured inference replayed on virtual clock; zero_delta only at stall boundaries",
+        "freeze":"Counterfactual no virtual time advance during model inference; hold_target at stall boundaries",
+        "warning":"Not literal paper runtime; GPU must be formally allocated. Complete 8-action chunks are expected unless success/budget interrupts."})
     (RUNS/"latest-h100-4patterns.txt").write_text(str(batch)+"\n")
     log("OUTPUT "+str(batch))
     try:
