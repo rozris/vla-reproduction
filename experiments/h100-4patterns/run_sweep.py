@@ -218,8 +218,10 @@ class Sweep:
                 expected_period=float(more[more.index("--control-period-ms")+1])
             if expected_period is None or abs(float(cfg["control_period_ms"])-expected_period)>1e-6:
                 raise RuntimeError("Control-period mismatch: requested "+str(expected_period)+" / recorded "+str(cfg["control_period_ms"]))
-            if cfg["hold_between"] != "hold_target" and "hold_target" not in more:
-                raise RuntimeError("Action-between hold is not target-hold in sweep "+jobname)
+            expected_between=(more[more.index("--hold-between")+1] if "--hold-between" in more else "hold_target")
+            expected_stall=(more[more.index("--hold-stall")+1] if "--hold-stall" in more else "hold_target")
+            if cfg["hold_between"]!=expected_between or cfg["hold_stall"]!=expected_stall:
+                raise RuntimeError("Hold policy mismatch in "+jobname)
             check=subprocess.run([str(self.simpy),"-m","beyond_eval.verify_virtual_timing",str(out)],
                  cwd=self.overlay,env=self.simenv,capture_output=True,text=True)
             if check.returncode!=0:raise RuntimeError("Timing audit failed "+jobname+": "+check.stdout[-1200:]+check.stderr[-1200:])
