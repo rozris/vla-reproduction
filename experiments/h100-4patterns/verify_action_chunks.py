@@ -51,6 +51,8 @@ def check(folder):
                 continue
             grouped[rid].append(row)
             prev_id=rid
+        if not seen_ids:
+            issues.append(f"{key}: no policy chunk was executed")
         for ci,rid in enumerate(seen_ids):
             commands=grouped[rid]
             count=len(commands)
