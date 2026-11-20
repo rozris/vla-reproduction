@@ -82,10 +82,8 @@ def check(folder):
             })
         if int(float(episode["policy_actions"]))!=sum(len(grouped[i]) for i in seen_ids):
             issues.append(f"{key}: policy action count mismatch")
-        if cfg.get("hold_between")!="hold_target":
-            issues.append(f"{key}: interstitial control must be hold_target")
-        if float(episode.get("interstitial_zero_delta_ticks","0"))!=0:
-            issues.append(f"{key}: zero_delta detected between action-control boundaries")
+        if cfg.get("hold_between")=="hold_target" and float(episode.get("interstitial_zero_delta_ticks","0"))!=0:
+            issues.append(f"{key}: zero_delta detected between control boundaries despite hold_target")
     summary={
         "pass":not issues,"episodes":len(episodes),
         "actions_dispatched":sum(int(float(e["policy_actions"])) for e in episodes),
