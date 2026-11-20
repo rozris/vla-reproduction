@@ -334,6 +334,12 @@ def main():
     batch.mkdir()
     s=Sweep(batch,args)
     build(REPO,s.overlay)
+    contract=subprocess.run([str(s.simpy),str(Path(__file__).with_name("verify_controller_contract.py"))],
+                            capture_output=True,text=True)
+    if contract.returncode!=0:
+        raise RuntimeError("GPU-free 8-action contract test failed: "+contract.stdout[-1500:]+contract.stderr[-1500:])
+    atomic(batch/"controller_contract.json",json.loads(contract.stdout))
+    log("PASS: 8-action queue and calibrated control-period preflight")
     atomic(batch/"experiment_plan.json",{
         "source_commit":PIN,"precision":"bf16","quantized":False,
         "suite":"libero_spatial","tasks":args.tasks,"trials":args.trials,
