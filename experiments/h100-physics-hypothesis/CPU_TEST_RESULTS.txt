@@ -1,0 +1,14 @@
+test_freeze_wait (__main__.TestPhysics.test_freeze_wait) ... ok
+test_grid_quantization (__main__.TestPhysics.test_grid_quantization) ... ok
+test_native_camera_path_and_frozen_stalls (__main__.TestPhysics.test_native_camera_path_and_frozen_stalls) ... ok
+test_nine_conditions_and_audit (__main__.TestPhysics.test_nine_conditions_and_audit) ... ok
+test_policy_budget (__main__.TestPhysics.test_policy_budget) ... ok
+test_staleness_directions (__main__.TestPhysics.test_staleness_directions) ... ok
+test_tamper_physical_clock_fails (__main__.TestPhysics.test_tamper_physical_clock_fails) ... ok
+test_tamper_request_readiness_fails (__main__.TestPhysics.test_tamper_request_readiness_fails) ... ok
+test_terminal_partial_physics (__main__.TestPhysics.test_terminal_partial_physics) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.330s
+
+OK
