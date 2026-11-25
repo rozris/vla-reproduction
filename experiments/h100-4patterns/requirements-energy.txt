@@ -1,0 +1,5 @@
+# Optional monitor-only environment. Import name: pynvml. No Python dependencies.
+# Wheel only; use pip --require-hashes --only-binary=:all: --no-deps.
+# Neither existing H100 runtime lock is changed.
+nvidia-ml-py==12.560.30 \
+    --hash=sha256:fea371c94d63e38a611c17bbb85fe400e9c8ddb9e8684a9cd0e47786a4bc3c73
