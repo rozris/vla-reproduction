@@ -20,6 +20,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from gpu_requeue import gpu_process_logging, run_with_gpu_requeue
 
 HERE = Path(__file__).resolve().parent
 PIN = 'd1a5db35551d73de2f4b147588d287c25998fe11'
@@ -320,7 +321,7 @@ def main():
           'calibration_episodes':0 if args.rtt_ms else args.tasks*cal_trials,'comparison_episodes':len(modes)*3*args.tasks*args.trials,
           'period_source':args.period_source,'rtt_ms_override':args.rtt_ms,'latency':args.latency,'compile_mode':args.compile_mode,'nvml_energy':args.nvml_energy,'episode_energy':args.episode_energy,
           'hold_stall':args.hold_stall,'stall_physics':args.stall_physics,'budget':args.budget,'max_steps':args.max_steps,'max_control_slots':args.max_control_slots,
-          'code_sha256':{f:hashlib.sha256((HERE/f).read_bytes()).hexdigest() for f in ('physics_controller.py','run_physics_study.py','test_physics_study.py','episode_energy.py')},
+          'code_sha256':{f:hashlib.sha256((HERE/f).read_bytes()).hexdigest() for f in ('physics_controller.py','run_physics_study.py','test_physics_study.py','episode_energy.py','gpu_requeue.py')},
           'codex_source_sha256':{f:hashlib.sha256((tools/f).read_bytes()).hexdigest() for f in ('compile_wrapper.py','nvml_energy.py','run_paper_features.py','run_sweep.py','paired_study.py')}}
     print(json.dumps(plan,indent=2),flush=True)
     if args.dry_run:return
@@ -349,7 +350,8 @@ def main():
     try:
         idle_check = (patch.object(core, 'idle', lambda: wait_for_gpu_snapshot(core))
                       if args.skip_gpu_idle_window else nullcontext())
-        with monitor, features.study_hooks(core,paired,config), idle_check:
+        with monitor, features.study_hooks(core,paired,config), idle_check, \
+             gpu_process_logging(core, output/'study'):
             if args.episode_energy == 'on' and monitor._backend != 'pynvml':
                 raise RuntimeError('Episode NVML measurement requires the pinned nvidia-ml-py binding in the runner Python')
             batch=core.RUNS
@@ -376,19 +378,7 @@ def main():
                      '--physics-mode',mode,'--stall-physics',args.stall_physics,'--physics-budget',args.budget,
                      '--max-control-slots',str(args.max_control_slots),'--output-dir',str(folder)]
                 if fixed_rtt is not None:cmd+=['--fixed-rtt-ms',str(fixed_rtt)]
-                run.ensure();core.event(batch,'job_started',job=name,argv=cmd);core.log('RUN '+name)
-                with log.open('x') as f:
-                    child=subprocess.Popen(cmd,cwd=run.overlay,env=run.simenv,stdout=f,stderr=subprocess.STDOUT,start_new_session=True)
-                    core.RUNNING.append(child)
-                    try:
-                        while child.poll() is None:
-                            time.sleep(2)
-                            _,pids=core.gpu_state()
-                            other=pids-{child.pid,run.server.pid}
-                            if other:raise RuntimeError(f'foreign GPU process detected {sorted(other)}; stopping own jobs only')
-                        if child.returncode:raise RuntimeError(f'evaluation failed: {log}')
-                    finally:
-                        core.stop(child);core.RUNNING.remove(child)
+                run_with_gpu_requeue(core,run,batch,name,cmd,folder,log)
                 eps,requests=audit(folder,expected)
                 if args.episode_energy == 'on':
                     for episode in eps:
