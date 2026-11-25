@@ -16,8 +16,10 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 PIN = 'd1a5db35551d73de2f4b147588d287c25998fe11'
@@ -236,6 +238,26 @@ def summarize(batch, completed):
     csv_out(batch/'paired_comparisons.csv',comparisons)
 
 
+def wait_for_gpu_snapshot(core):
+    """Use the usual idle conditions without requiring a continuous idle window."""
+    notice = -math.inf
+    while True:
+        try:
+            usage, pids = core.gpu_state()
+        except Exception as exc:
+            message = f"GPU poll failed, fail-closed: {exc}"
+        else:
+            if usage <= 10 and not pids:
+                core.log(f"GPU{core.GPU} idle snapshot confirmed; 10s window skipped")
+                return
+            message = f"Waiting GPU{core.GPU}: util={usage}%, compute PIDs={sorted(pids)}"
+        now = time.monotonic()
+        if now - notice >= 60:
+            core.log(message)
+            notice = now
+        time.sleep(1)
+
+
 def parser():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--feature-dir',type=Path,required=True,help='clean Codex feature worktree root')
@@ -244,6 +266,8 @@ def parser():
     p.add_argument('--output-dir',type=Path)
     p.add_argument('--gpu',type=int,choices=(0,1),default=0)
     p.add_argument('--gpu-authorized',action='store_true')
+    p.add_argument('--skip-gpu-idle-window', action='store_true',
+                   help='start after one idle GPU snapshot instead of 10 continuous seconds')
     p.add_argument('--trials',type=int,choices=range(1,31),default=1)
     p.add_argument('--tasks',type=int,choices=range(1,11),default=1)
     p.add_argument('--calibration-trials',type=int,choices=range(1,31),default=None)
@@ -280,6 +304,7 @@ def main():
         print('PREFLIGHT PASS: actual pinned source overlay + CPU mock/audit tests');return
     cal_trials=args.calibration_trials or args.trials
     plan={'evaluator_commit':PIN,'codex_feature_commit':FEATURE,'modes':modes,'overlaps_pct':list(PCTS),'tasks':args.tasks,'trials':args.trials,
+          'skip_gpu_idle_window':args.skip_gpu_idle_window,
           'calibration_episodes':0 if args.rtt_ms else args.tasks*cal_trials,'comparison_episodes':len(modes)*3*args.tasks*args.trials,
           'period_source':args.period_source,'rtt_ms_override':args.rtt_ms,'latency':args.latency,'compile_mode':args.compile_mode,'nvml_energy':args.nvml_energy,
           'hold_stall':args.hold_stall,'stall_physics':args.stall_physics,'budget':args.budget,'max_steps':args.max_steps,'max_control_slots':args.max_control_slots,
@@ -308,7 +333,9 @@ def main():
     completed=[]; monitor=GpuEnergyMonitor(args.gpu,enabled=args.nvml_energy=='on',identity=identity)
     succeeded=False
     try:
-        with monitor, features.study_hooks(core,paired,config):
+        idle_check = (patch.object(core, 'idle', lambda: wait_for_gpu_snapshot(core))
+                      if args.skip_gpu_idle_window else nullcontext())
+        with monitor, features.study_hooks(core,paired,config), idle_check:
             batch=core.RUNS
             run=core.Sweep(batch,SimpleNamespace(tasks=args.tasks,trials=args.trials,gpu=args.gpu))
             build(repo,run.overlay)
