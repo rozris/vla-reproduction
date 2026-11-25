@@ -35,7 +35,7 @@ def edit(path, old, new):
     path.write_text(s.replace(old,new,1),encoding='utf-8')
 
 
-def instrument(overlay):
+def instrument(overlay, episode_energy=False):
     d=Path(overlay)/'beyond_eval'
     p=d/'run_benchmark.py'
     shutil.copy2(HERE/'physics_controller.py',d/'physics_hypothesis_controller.py')
@@ -61,17 +61,24 @@ def instrument(overlay):
            '"implementation_stage": "physics_hypothesis_v1_two_clocks"')
     edit(p,'"reproduction_note": "Stage6: virtual robot-time; measured GPU latency replayed; simulation host time excluded; paper timebase unspecified"',
            '"reproduction_note": "Physics hypothesis study: scheduler and actual MuJoCo clocks independent; fixed or measured RTT; not host concurrency"')
+    if episode_energy:
+        controller = d/'physics_hypothesis_controller.py'
+        edit(controller, '        host = perf_counter()-host_start',
+             '        host_end = perf_counter()\n        host = host_end-host_start')
+        edit(controller, "        result = {'success': success, 'termination_reason': reason,",
+             "        result = {'energy_wall_start_s': host_start, 'energy_wall_end_s': host_end,\n"
+             "            'success': success, 'termination_reason': reason,")
     for file in (p,d/'physics_hypothesis_controller.py'):
         compile(file.read_text(),str(file),'exec')
 
 
-def build(repo, overlay):
+def build(repo, overlay, episode_energy=False):
     source=Path(repo)/'openvla-oft'/'beyond_eval'
     shutil.copytree(source,Path(overlay)/'beyond_eval',ignore=shutil.ignore_patterns('__pycache__','*.pyc','.pytest_cache','results'))
-    instrument(overlay)
+    instrument(overlay, episode_energy)
     hashes={name:hashlib.sha256((Path(overlay)/'beyond_eval'/name).read_bytes()).hexdigest()
             for name in ('run_benchmark.py','physics_hypothesis_controller.py','action_queue.py','actuation.py','virtual_timebase.py')}
-    write_json(Path(overlay)/'physics_overlay_manifest.json',{'source_commit':PIN,'sha256':hashes})
+    write_json(Path(overlay)/'physics_overlay_manifest.json',{'source_commit':PIN,'episode_energy':episode_energy,'sha256':hashes})
 
 
 def git_head(path):
@@ -277,6 +284,8 @@ def parser():
     p.add_argument('--latency',choices=('fixed','measured'),default='fixed')
     p.add_argument('--compile-mode',choices=('off','default','reduce-overhead','max-autotune'),default='off')
     p.add_argument('--nvml-energy',choices=('off','on'),default='off')
+    p.add_argument('--episode-energy', choices=('off','on'), default='off',
+                   help='integrate NVML samples over each active episode host-wall interval')
     p.add_argument('--hold-stall',choices=('zero_delta','hold_target'),default='zero_delta')
     p.add_argument('--stall-physics',choices=('advance','freeze'),default='advance')
     p.add_argument('--budget',choices=('control','policy'),default='control')
@@ -288,6 +297,8 @@ def parser():
 
 def main():
     args=parser().parse_args()
+    if args.episode_energy == 'on' and args.nvml_energy != 'on':
+        raise ValueError('--episode-energy on requires --nvml-energy on')
     modes=args.modes.split(',')
     if not modes or len(set(modes))!=len(modes) or not all(m in MODES for m in modes):raise ValueError('invalid modes')
     if args.max_steps<8 or args.max_control_slots<args.max_steps:raise ValueError('invalid budget')
@@ -297,18 +308,19 @@ def main():
     require_clean(repo,PIN);require_clean(feature,FEATURE)
     if args.preflight:
         with tempfile.TemporaryDirectory(prefix='h100-physics-preflight-') as d:
-            overlay=Path(d)/'overlay';build(repo,overlay)
-            env=os.environ.copy();env['PYTHONPATH']=str(overlay)+os.pathsep+str(repo/'openvla-oft')
+            overlay=Path(d)/'overlay';build(repo,overlay,args.episode_energy=='on')
+            env=os.environ.copy();env['PYTHONPATH']=os.pathsep.join(map(str,(overlay,repo/'openvla-oft',tools)))
             env['CUDA_VISIBLE_DEVICES']='-1'
-            subprocess.run([str(base/'.venv-libero-h100/bin/python'),str(HERE/'test_physics_study.py')],env=env,check=True)
+            subprocess.run([str(base/'.venv-libero-h100/bin/python'),'-m','unittest','discover',
+                            '-s',str(HERE),'-p','test_*.py','-v'],env=env,check=True)
         print('PREFLIGHT PASS: actual pinned source overlay + CPU mock/audit tests');return
     cal_trials=args.calibration_trials or args.trials
     plan={'evaluator_commit':PIN,'codex_feature_commit':FEATURE,'modes':modes,'overlaps_pct':list(PCTS),'tasks':args.tasks,'trials':args.trials,
           'skip_gpu_idle_window':args.skip_gpu_idle_window,
           'calibration_episodes':0 if args.rtt_ms else args.tasks*cal_trials,'comparison_episodes':len(modes)*3*args.tasks*args.trials,
-          'period_source':args.period_source,'rtt_ms_override':args.rtt_ms,'latency':args.latency,'compile_mode':args.compile_mode,'nvml_energy':args.nvml_energy,
+          'period_source':args.period_source,'rtt_ms_override':args.rtt_ms,'latency':args.latency,'compile_mode':args.compile_mode,'nvml_energy':args.nvml_energy,'episode_energy':args.episode_energy,
           'hold_stall':args.hold_stall,'stall_physics':args.stall_physics,'budget':args.budget,'max_steps':args.max_steps,'max_control_slots':args.max_control_slots,
-          'code_sha256':{f:hashlib.sha256((HERE/f).read_bytes()).hexdigest() for f in ('physics_controller.py','run_physics_study.py','test_physics_study.py')},
+          'code_sha256':{f:hashlib.sha256((HERE/f).read_bytes()).hexdigest() for f in ('physics_controller.py','run_physics_study.py','test_physics_study.py','episode_energy.py')},
           'codex_source_sha256':{f:hashlib.sha256((tools/f).read_bytes()).hexdigest() for f in ('compile_wrapper.py','nvml_energy.py','run_paper_features.py','run_sweep.py','paired_study.py')}}
     print(json.dumps(plan,indent=2),flush=True)
     if args.dry_run:return
@@ -332,13 +344,17 @@ def main():
     write_json(output/'plan.json',{**plan,**config})
     completed=[]; monitor=GpuEnergyMonitor(args.gpu,enabled=args.nvml_energy=='on',identity=identity)
     succeeded=False
+    episode_count = 0
+    episode_energy_valid = None
     try:
         idle_check = (patch.object(core, 'idle', lambda: wait_for_gpu_snapshot(core))
                       if args.skip_gpu_idle_window else nullcontext())
         with monitor, features.study_hooks(core,paired,config), idle_check:
+            if args.episode_energy == 'on' and monitor._backend != 'pynvml':
+                raise RuntimeError('Episode NVML measurement requires the pinned nvidia-ml-py binding in the runner Python')
             batch=core.RUNS
             run=core.Sweep(batch,SimpleNamespace(tasks=args.tasks,trials=args.trials,gpu=args.gpu))
-            build(repo,run.overlay)
+            build(repo,run.overlay,args.episode_energy=='on')
             os.environ['H100_GPU_AUTHORIZED']='YES'
             run.modelenv['H100_GPU_AUTHORIZED']='YES'
             # Explicit authorization is also passed by the existing Codex launcher.
@@ -374,6 +390,13 @@ def main():
                     finally:
                         core.stop(child);core.RUNNING.remove(child)
                 eps,requests=audit(folder,expected)
+                if args.episode_energy == 'on':
+                    for episode in eps:
+                        start = float(episode['energy_wall_start_s'])
+                        end = float(episode['energy_wall_end_s'])
+                        if not (math.isfinite(start) and math.isfinite(end) and end>start
+                                and close(end-start,episode['host_wall_sec'])):
+                            raise RuntimeError(f'invalid episode power boundaries: {folder}')
                 core.event(batch,'job_completed',job=name,successes=sum(truth(e['success']) for e in eps),episodes=len(eps))
                 core.log(f'DONE {name}: {sum(truth(e["success"]) for e in eps)}/{len(eps)}')
                 completed.append((expected,eps));summarize(batch,completed)
@@ -404,7 +427,20 @@ def main():
     finally:
         if monitor._started and hasattr(monitor,'_start_time'):monitor.save(output,prefix='batch_gpu_energy')
         energy_valid=bool(monitor.summary and monitor.summary.valid)
-        write_json(output/'result.json',{'study_complete':succeeded,'energy_valid':energy_valid,'completed':succeeded and (args.nvml_energy=='off' or energy_valid),'energy_scope':'whole-board host-wall batch including load, idle, calibration and compile; not episode energy'})
+        if args.episode_energy == 'on' and monitor.summary is not None:
+            from episode_energy import save_episode_energy
+            episode_count, episode_energy_valid = save_episode_energy(output, monitor, completed)
+            expected_episodes = plan['calibration_episodes'] + plan['comparison_episodes']
+            episode_energy_valid = episode_energy_valid and episode_count == expected_episodes
+        write_json(output/'result.json',{'study_complete':succeeded,'energy_valid':energy_valid,
+            'episode_energy_enabled':args.episode_energy=='on','episode_energy_valid':episode_energy_valid,
+            'episode_energy_count':episode_count,
+            'completed':succeeded and (args.nvml_energy=='off' or energy_valid)
+                        and (args.episode_energy=='off' or episode_energy_valid),
+            'error':str(sys.exc_info()[1]) if sys.exc_info()[1] else None,
+            'energy_scope':'batch_gpu_energy includes whole-board load, idle, calibration and compile; episode_gpu_energy integrates each active host-wall control loop'})
+    if args.episode_energy == 'on' and not episode_energy_valid:
+        raise SystemExit(2)
     if args.nvml_energy=='on' and not energy_valid:raise SystemExit(2)
     print('ALL COMPLETE: '+str(output),flush=True)
 
