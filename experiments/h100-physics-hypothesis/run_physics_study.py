@@ -135,6 +135,8 @@ def audit(folder, expected):
     md=cfg.get('policy_metadata') or {}
     require(md.get('precision')=='bf16' and md.get('load_in_4bit') is False,'not BF16')
     require(md.get('compile_mode')==expected['compile_mode'],'compile mode mismatch')
+    if expected['compile_mode'] != 'off':
+        require(md.get('compile_execution_thread')=='single_persistent_worker','compile worker mismatch')
     require(len(eps)==expected['trials'],'wrong episode count')
     require({(e['task_id'],e['trial']) for e in eps}=={(str(expected['task']),str(i)) for i in range(expected['trials'])},'unexpected episode IDs')
     for e in eps:
@@ -321,7 +323,7 @@ def main():
           'calibration_episodes':0 if args.rtt_ms else args.tasks*cal_trials,'comparison_episodes':len(modes)*3*args.tasks*args.trials,
           'period_source':args.period_source,'rtt_ms_override':args.rtt_ms,'latency':args.latency,'compile_mode':args.compile_mode,'nvml_energy':args.nvml_energy,'episode_energy':args.episode_energy,
           'hold_stall':args.hold_stall,'stall_physics':args.stall_physics,'budget':args.budget,'max_steps':args.max_steps,'max_control_slots':args.max_control_slots,
-          'code_sha256':{f:hashlib.sha256((HERE/f).read_bytes()).hexdigest() for f in ('physics_controller.py','run_physics_study.py','test_physics_study.py','episode_energy.py','gpu_requeue.py')},
+          'code_sha256':{f:hashlib.sha256((HERE/f).read_bytes()).hexdigest() for f in ('physics_controller.py','run_physics_study.py','test_physics_study.py','episode_energy.py','gpu_requeue.py','compile_thread_adapter.py','test_compile_thread_adapter.py')},
           'codex_source_sha256':{f:hashlib.sha256((tools/f).read_bytes()).hexdigest() for f in ('compile_wrapper.py','nvml_energy.py','run_paper_features.py','run_sweep.py','paired_study.py')}}
     print(json.dumps(plan,indent=2),flush=True)
     if args.dry_run:return
@@ -336,6 +338,16 @@ def main():
     import paired_study as paired
     from nvml_energy import gpu_identity,GpuEnergyMonitor
     core=paired.core
+    original_server_command=features.build_server_command
+
+    def compile_thread_command(command, repo, compile_mode, prewarm_suite=None):
+        result=original_server_command(command, repo, compile_mode, prewarm_suite)
+        if result is not command and compile_mode != 'off':
+            if Path(result[1]).resolve() != tools/'compile_wrapper.py':
+                raise RuntimeError('Unexpected compile wrapper path')
+            return [result[0], str(HERE/'compile_thread_adapter.py'), result[1], *result[2:]]
+        return result
+
     identity=gpu_identity(args.gpu)
     if os.environ.get('CUDA_VISIBLE_DEVICES') not in (str(args.gpu),identity['gpu_uuid']):raise ValueError('Set CUDA_VISIBLE_DEVICES to authorized physical index/UUID')
     if core.port_open():raise RuntimeError('Port 8000 busy. Do not stop someone else\'s server.')
@@ -350,7 +362,8 @@ def main():
     try:
         idle_check = (patch.object(core, 'idle', lambda: wait_for_gpu_snapshot(core))
                       if args.skip_gpu_idle_window else nullcontext())
-        with monitor, features.study_hooks(core,paired,config), idle_check, \
+        with monitor, patch.object(features, 'build_server_command', compile_thread_command), \
+             features.study_hooks(core,paired,config), idle_check, \
              gpu_process_logging(core, output/'study'):
             if args.episode_energy == 'on' and monitor._backend != 'pynvml':
                 raise RuntimeError('Episode NVML measurement requires the pinned nvidia-ml-py binding in the runner Python')
