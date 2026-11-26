@@ -1,0 +1,163 @@
+{
+  "experiment_code_commit": "ac891f8b43f46c2099e6170530ef03ab7578c71a",
+  "working_tree_clean_at_execution": true,
+  "cpu_only": true,
+  "gpu_experiments_executed": false,
+  "legacy_raw_log_audit_executed": false,
+  "tests": {
+    "stage_f": 25,
+    "stage_e_unchanged": 24,
+    "closed_loop_unchanged": 79,
+    "h100_helpers_unchanged": 28,
+    "total": 156
+  },
+  "free_motion_slots": 540,
+  "scripted_replay_cases": 162,
+  "all_replays_policy_actions": [
+    24
+  ],
+  "invariance_comparisons": 108,
+  "same_initial_and_applied_actions_in_all_comparisons": true,
+  "invariant_comparisons": 66,
+  "noninvariant_comparisons": 42,
+  "max_freefall_abs_error_m": 0.07848000006811162,
+  "max_euler_error_bound_m": 0.07848000099999354,
+  "freefall_error_bound_all_pass": true,
+  "source_raw_csv_sha256": {
+    "free_motion.csv": "cda211784a4c5f72e679a2295fe1d6b4ba4f7f7eeba3e9a2dde93fb3a59079bd",
+    "replay_slots.csv": "aa828f1a26ebe861a7e7347df59c22bf6401eb6f831c37fcae43a2247fd3eb28",
+    "replay_invariance.csv": "185781ca51d69778df41ea8eac18548f3679e3e0c5cbd3486ad796e1e2c0822d",
+    "replay_requests.csv": "ba1840bc4aff293263de5e0e5b1642bb424e7b06cbf70289875484959d2419fb",
+    "replay_episodes.csv": "f82e1e0e126bac0050e5a13ac530fc2c107b8b8c1468fcd046d1cc11ee5eb312"
+  },
+  "invariance_groups": [
+    {
+      "period_source": "table7",
+      "physics_mode": "continuous2",
+      "stall_physics": "advance",
+      "invariant": false,
+      "comparisons": 6
+    },
+    {
+      "period_source": "table7",
+      "physics_mode": "continuous2",
+      "stall_physics": "freeze",
+      "invariant": false,
+      "comparisons": 6
+    },
+    {
+      "period_source": "table7",
+      "physics_mode": "fixed2_50",
+      "stall_physics": "advance",
+      "invariant": true,
+      "comparisons": 6
+    },
+    {
+      "period_source": "table7",
+      "physics_mode": "fixed2_50",
+      "stall_physics": "freeze",
+      "invariant": true,
+      "comparisons": 6
+    },
+    {
+      "period_source": "table7",
+      "physics_mode": "native50",
+      "stall_physics": "advance",
+      "invariant": true,
+      "comparisons": 6
+    },
+    {
+      "period_source": "table7",
+      "physics_mode": "native50",
+      "stall_physics": "freeze",
+      "invariant": true,
+      "comparisons": 6
+    },
+    {
+      "period_source": "eq5_from_printed_rtt",
+      "physics_mode": "continuous2",
+      "stall_physics": "advance",
+      "invariant": false,
+      "comparisons": 6
+    },
+    {
+      "period_source": "eq5_from_printed_rtt",
+      "physics_mode": "continuous2",
+      "stall_physics": "freeze",
+      "invariant": false,
+      "comparisons": 6
+    },
+    {
+      "period_source": "eq5_from_printed_rtt",
+      "physics_mode": "fixed2_50",
+      "stall_physics": "advance",
+      "invariant": true,
+      "comparisons": 6
+    },
+    {
+      "period_source": "eq5_from_printed_rtt",
+      "physics_mode": "fixed2_50",
+      "stall_physics": "freeze",
+      "invariant": true,
+      "comparisons": 6
+    },
+    {
+      "period_source": "eq5_from_printed_rtt",
+      "physics_mode": "native50",
+      "stall_physics": "advance",
+      "invariant": true,
+      "comparisons": 6
+    },
+    {
+      "period_source": "eq5_from_printed_rtt",
+      "physics_mode": "native50",
+      "stall_physics": "freeze",
+      "invariant": true,
+      "comparisons": 6
+    },
+    {
+      "period_source": "fixed50_scheduler",
+      "physics_mode": "continuous2",
+      "stall_physics": "advance",
+      "invariant": false,
+      "comparisons": 6
+    },
+    {
+      "period_source": "fixed50_scheduler",
+      "physics_mode": "continuous2",
+      "stall_physics": "freeze",
+      "invariant": true,
+      "comparisons": 6
+    },
+    {
+      "period_source": "fixed50_scheduler",
+      "physics_mode": "fixed2_50",
+      "stall_physics": "advance",
+      "invariant": false,
+      "comparisons": 6
+    },
+    {
+      "period_source": "fixed50_scheduler",
+      "physics_mode": "fixed2_50",
+      "stall_physics": "freeze",
+      "invariant": true,
+      "comparisons": 6
+    },
+    {
+      "period_source": "fixed50_scheduler",
+      "physics_mode": "native50",
+      "stall_physics": "advance",
+      "invariant": false,
+      "comparisons": 6
+    },
+    {
+      "period_source": "fixed50_scheduler",
+      "physics_mode": "native50",
+      "stall_physics": "freeze",
+      "invariant": true,
+      "comparisons": 6
+    }
+  ],
+  "not_closed_loop_success_rate": true,
+  "author_implementation_identified": false
+}

@@ -1,0 +1,7 @@
+# Separate CPU-only environment; never install into existing model/simulator venvs.
+mujoco==3.3.2
+numpy==1.26.4
+matplotlib==3.8.4
+websockets==15.0.1
+imageio==2.34.2
+pillow==10.4.0

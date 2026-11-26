@@ -1,0 +1,20 @@
+{
+  "scope": "CPU probe dynamics and scripted actions; no LIBERO success-rate estimate",
+  "matplotlib": "3.8.4",
+  "input_sha256": {
+    "free_motion.csv": "cda211784a4c5f72e679a2295fe1d6b4ba4f7f7eeba3e9a2dde93fb3a59079bd",
+    "replay_slots.csv": "aa828f1a26ebe861a7e7347df59c22bf6401eb6f831c37fcae43a2247fd3eb28",
+    "replay_invariance.csv": "185781ca51d69778df41ea8eac18548f3679e3e0c5cbd3486ad796e1e2c0822d",
+    "replay_requests.csv": "ba1840bc4aff293263de5e0e5b1642bb424e7b06cbf70289875484959d2419fb",
+    "replay_episodes.csv": "f82e1e0e126bac0050e5a13ac530fc2c107b8b8c1468fcd046d1cc11ee5eb312"
+  },
+  "plots": [
+    "f1_actual_freefall.svg",
+    "f1_stall_external_motion.svg",
+    "f1_two_clocks.svg",
+    "f2_action_index_trajectories.svg",
+    "f2_rtt_time_ratio.svg",
+    "f2_staleness.svg"
+  ],
+  "no_paper_figure12_digitization": true
+}
