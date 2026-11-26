@@ -1,0 +1,67 @@
+{
+  "pass": true,
+  "jobs": [
+    {
+      "name": "stage_f",
+      "returncode": 0,
+      "tests": 25
+    },
+    {
+      "name": "stage_e_unchanged",
+      "returncode": 0,
+      "tests": 24
+    },
+    {
+      "name": "closed_loop_unchanged",
+      "returncode": 0,
+      "tests": 79
+    },
+    {
+      "name": "h100_helpers_unchanged",
+      "returncode": 0,
+      "tests": 28
+    }
+  ],
+  "compute": "CPU only, no renderer, CUDA_VISIBLE_DEVICES=-1",
+  "git_commit": "ac891f8b43f46c2099e6170530ef03ab7578c71a",
+  "working_tree_clean": true,
+  "python": "3.10.22 (main, Oct  9 2026, 15:21:30) [Clang 22.1.3 ]",
+  "packages": {
+    "mujoco": "3.3.2",
+    "numpy": "1.26.4",
+    "matplotlib": "3.8.4",
+    "websockets": "15.0.1"
+  },
+  "stage_e_source_commit": "75b275b9c0a0aab91de6601b11f77658b3af4c75",
+  "evaluator_commit": "d1a5db35551d73de2f4b147588d287c25998fe11",
+  "stage_f_source_sha256": {
+    "audit_logs.py": "1b488cecf8e1bb2d4eec3ae94bd69e25bb508a7027b4e0fa5011646b84161c98",
+    "plot_cpu.py": "56e37b6f9cdc9ffeb4eafc4047d3b1138ef08f4c53d7857b5c9acf7e029253a8",
+    "analyze_logs.py": "d8477e8bbb57d76906f59f8ae7f78a8e0f0bd2b69b5b63e93beb76adde6aff9e",
+    "run_stage_f.py": "46a09875fabe709c8230b9a2d53386b2fcf196b5ba59e2ca4a361ea081f2722f",
+    "telemetry.py": "412a80053f920dfc1a3114e3088fe9cbb1c9fff1e066ee0365ab9e373bcfdcc8",
+    "instrumentation.py": "12b60fb75056a988ee8654aee9a08481804df464a20f336e9c0d314ae514352e",
+    "cpu_physics.py": "4c7b5a7dd757e7e5e6502cea44c837abc8670124092e819ad72f702c624d7ad0",
+    "common.py": "66d3639c2854cfb17dcb83c664abcf1889901a2615865dc0108ee6b243ba15a2",
+    "preflight.py": "484e4d6684363c276d1aa35be2ccae4c4a33bc9f91ac2de71d43f94cdb5f9716",
+    "tests/test_stage_f.py": "31735a36dc4e238bbc3793a3550c4c91f92647b4c33da093250141a27e37662b"
+  },
+  "stage_e_source_sha256": {
+    "run_physics_study.py": "30f8772a5d74d43f75da2f0f50b46c27b65d1aae43f955bd06f69bda034023d4",
+    "test_compile_thread_adapter.py": "a6d1452dcdd581a1514dad98c7a9388d1aa6f539191fd97a2393654512a0b315",
+    "test_physics_study.py": "64275fd883fcea2de288abbbfff92d348c5e94b8bda82a878527e7037c2feb38",
+    "episode_energy.py": "6e174d7b2f35e0b0585caa6cde738f2fc3107476af591f730e858266d51ce435",
+    "test_episode_energy.py": "353da7a60d5319fcbb216d96f937de3ba9047f9eaa245430deab5d54645738fc",
+    "gpu_requeue.py": "8f5db29df0b318e3d8b750b5848803838fdb4b2ea836c07210c73a9d0893cc91",
+    "test_gpu_requeue.py": "a28e84c81fbc3672e6dc9c507bab9dddb0bc2d06a28375c9674c310af1e0cb0f",
+    "compile_thread_adapter.py": "5006855ec41bca9b4bd445075e6d3aeb930666a0842c2de7b945d86e2f6c7a8e",
+    "physics_controller.py": "cb39a74929a7137dc54a978988c06223f5420dfbd2340a2c04b3bbec62447c76"
+  },
+  "command": [
+    "/workspace/stage-f-lock-check-venv/bin/python",
+    "experiments/h100-stage-f/preflight.py",
+    "--full",
+    "--output-dir",
+    "/workspace/stage-f-preflight-ac891f8"
+  ]
+}

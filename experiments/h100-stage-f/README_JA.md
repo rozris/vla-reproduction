@@ -232,5 +232,5 @@ Overlap vs SR/staleness、RTT vs時計比、platform条件 vs SR/Action数/成�
 
 コード・CPUで検証できる時計効果と、実Pandaの性能、論文著者の実装を分ける。
 研究室H100のF3/F4/F5は未実施。過去100episode rawログの再監査も未実施。
-CPU実験・自動テスト結果は `reports/` とCI artifactを確認する。
+CPU実験・自動テスト結果は [CPU検証報告](reports/CPU_RESULTS_JA.md) とCI artifactを確認する。
 原論文の方式を特定した、またはBeyond LLM全体の十分な再現を完了した、とは主張しない。
