@@ -12,6 +12,62 @@ CPU_ENV="$BASE/.venv-stage-f-cpu-$(git -C "$ROOT" rev-parse --short=12 HEAD)"
 OUT="${1:?Provide a new absolute output directory}"
 [[ "$OUT" = /* && ! -e "$OUT" ]]
 [[ "${H100_GPU_AUTHORIZED:-}" = YES ]]
+shift
+REQUIRE_IDLE_10S=0
+while (( $# )); do
+  case "$1" in
+    --require-idle-10s) REQUIRE_IDLE_10S=1 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+wait_gpu0_idle() {
+  if [[ "$REQUIRE_IDLE_10S" = 0 ]]; then return 0; fi
+  python3 -u - <<'PY'
+import csv, subprocess, time
+
+def query(*args):
+    return subprocess.check_output(
+        ["nvidia-smi", *args, "--format=csv,noheader,nounits"],
+        text=True, timeout=15)
+
+print("GPU0 idle gate: require 10 seconds at 0% and no compute PIDs")
+since = None
+last = None
+while True:
+    gpu = list(csv.reader(query("-i", "0", "--query-gpu=uuid,utilization.gpu").splitlines()))
+    if len(gpu) != 1 or len(gpu[0]) != 2:
+        raise RuntimeError("Cannot verify GPU0 utilization")
+    uuid, util = (v.strip() for v in gpu[0])
+    util = int(util)
+    if not 0 <= util <= 100:
+        raise RuntimeError("Invalid GPU utilization")
+    pids = []
+    for row in csv.reader(query("--query-compute-apps=gpu_uuid,pid").splitlines()):
+        if not row:
+            continue
+        if len(row) != 2:
+            raise RuntimeError("Cannot verify GPU compute process list")
+        if row[0].strip() == uuid:
+            pids.append(int(row[1]))
+    now = time.monotonic()
+    if util == 0 and not pids:
+        if since is None:
+            since = now
+        elapsed = now - since
+        print(f"GPU0 idle: {min(elapsed,10):.1f}/10.0 s", flush=True)
+        if elapsed >= 10:
+            print("GPU0 idle gate passed", flush=True)
+            break
+    else:
+        since = None
+        state = (util, tuple(pids))
+        if state != last:
+            print(f"GPU0 busy: util={util}% compute_pids={pids}; timer reset", flush=True)
+        last = state
+    time.sleep(1)
+PY
+}
 for spec in "$OLD:382928e52d2b89ee8f7f3eba642d71e60b8e8025" "$EVAL:d1a5db35551d73de2f4b147588d287c25998fe11" "$FEATURE:f2736064dc7266d1e805b8567661f8ec932073aa"; do
   repo="${spec%:*}"; sha="${spec##*:}"
   [[ "$(git -C "$repo" rev-parse HEAD)" = "$sha" ]]
@@ -39,8 +95,10 @@ done
 export CUDA_VISIBLE_DEVICES=0
 unset MUJOCO_GL
 printf "%s Legacy smoke\n" "$(date -Is)"
+wait_gpu0_idle
 "$CPU_PY" -u "$HERE/run_legacy.py" --repo "$OLD" --base "$BASE" --output "$OUT/legacy-smoke" --smoke --execute
 printf "%s Legacy main\n" "$(date -Is)"
+wait_gpu0_idle
 "$CPU_PY" -u "$HERE/run_legacy.py" --repo "$OLD" --base "$BASE" --output "$OUT/legacy-main" --execute
 REFERENCE="$BASE/h100-runs/physics-main-20261125-215247"
 test -f "$REFERENCE/study/calibration.json"
@@ -49,6 +107,7 @@ for stage in F3 F4 F5; do
   for trial in 1 10; do
     kind=smoke; [[ "$trial" = 1 ]] || kind=main
     printf "%s %s %s\n" "$(date -Is)" "$stage" "$kind"
+    wait_gpu0_idle
     "$CPU_PY" -u "$F/run_stage_f.py" --stage "$stage" --trials "$trial" \
       --repo "$EVAL" --feature-dir "$FEATURE" --base-directory "$BASE" \
       --output-dir "$OUT/${stage,,}-$kind" --execute --gpu-authorized
