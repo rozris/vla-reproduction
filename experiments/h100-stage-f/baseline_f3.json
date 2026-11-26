@@ -1,0 +1,76 @@
+{
+  "evidence_kind": "user_provided_archive_extract_2026-11-26_not_independently_opened_archive",
+  "reference_run": "physics-main-20261125-215247",
+  "latest_confirmed_completed_smoke": "stage-e-compile-smoke-20261126-132238-192574",
+  "currently_running_gpu0_run": null,
+  "measurement_head_commit": null,
+  "historical_runner_content_first_seen_commit": "f0b374b4b93a765bae7f7f5daa46da442b1771b3",
+  "historical_runner_sha256": "3b8b39429f34e0421511c6066afaf2cc343f19d9619598dc67939fd5f0ac80f8",
+  "physics_controller_sha256": "cb39a74929a7137dc54a978988c06223f5420dfbd2340a2c04b3bbec62447c76",
+  "calibration": {
+    "shared_rtt_max_ms": 132.1207054872064,
+    "per_episode_maxima_ms": [
+      136.40329092554748,
+      135.36614798754454,
+      131.87951515242457,
+      130.35865095257736,
+      130.74780409038044,
+      131.08005504868902,
+      133.46456191316224,
+      132.72123494930543,
+      129.50833504833258,
+      129.67745880410052
+    ],
+    "source": "measured_sync50",
+    "periods_ms": {
+      "10": 198.1810582308096,
+      "25": 99.0905291154048,
+      "50": 49.5452645577024
+    },
+    "latency": "fixed"
+  },
+  "conditions": {
+    "model": "openvla_oft",
+    "precision": "bf16",
+    "load_in_4bit": false,
+    "suite": "libero_spatial",
+    "task_id": 0,
+    "trials": 10,
+    "seed": 7,
+    "chunk_size": 8,
+    "timeline": "virtual_event",
+    "env_step_ms": 2,
+    "model_timestep_ms": 2,
+    "hold_between": "hold_target",
+    "hold_stall": "zero_delta",
+    "stall_physics": "advance",
+    "budget": "control",
+    "max_steps": 220,
+    "max_control_slots": 880,
+    "warmup_inferences": 2,
+    "stabilize_steps": 250,
+    "sensor_latency_ms": 2,
+    "extra_transport_ms": 0,
+    "observation_mode": "native_on_request",
+    "prefetch_timing": "boundary_before_dispatch",
+    "env_horizon_policy": "extend",
+    "compile_mode": "off",
+    "nvml_energy": "off"
+  },
+  "model": {
+    "model_id": "moojink/openvla-7b-oft-finetuned-libero-spatial",
+    "checkpoint_revision": "6d0231af0e48c5985f1ff86908f4674b84bc049b",
+    "checkpoint_manifest_sha256": "2ca38e6a23c4e883334e8dcc1642e54c603b9668831b110b83f3114817b0becd",
+    "torch_version": "2.2.0+cu121",
+    "mujoco_version": "3.3.2",
+    "robosuite_version": "1.4.1"
+  },
+  "historical_test_physics_study_sha256": "64275fd883fcea2de288abbbfff92d348c5e94b8bda82a878527e7037c2feb38",
+  "codex_source_sha256": {
+    "compile_wrapper.py": "af5ac20b3584a47712f435d184d4a69c63d259027a989213a63702f1c0be2c16",
+    "nvml_energy.py": "edf1335378e40faa884eaaf457dd9580b484bb9568c4a41ad02f91d5cef9d9c1",
+    "run_paper_features.py": "afeb0c047554b3f790ab1708d10ec61c2e3ab3ffe140ae7f403f2a68bad4fa66",
+    "run_sweep.py": "b314a39d016b91395b69c01583f9abe14e069f27fdd4a043725222c6154518c2",
+    "paired_study.py": "3b2d12e483562e32cf5bab5a61bba5c00b427b0f424baf59a6977966817b8e6a"
+  }
+}

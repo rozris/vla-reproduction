@@ -1,0 +1,26 @@
+{
+  "date": "2026-11-26",
+  "inputs": {
+    "physical_time_slowmotion_analysis.md": "14523a80c4ac8926d24a9e0b0cdfbc4bde7472c598f6f6cc3b8a52ab67c50bcd",
+    "貼り付けたテキスト.txt": "1b4715860843076c8ff7ba92917759c94a98b585b481c857f959f6fd0c66bed0"
+  },
+  "paper": {
+    "url": "https://arxiv.org/pdf/2610.05062v2",
+    "sha256": "64fbdcff58a0d999d245f7c23954c1b4f76e8b27008bb0e3b640a0a2437a1908",
+    "table7_and_figure11_pdf_page": 10,
+    "figure12_pdf_page": 11,
+    "simulation_scope_pdf_page": 13,
+    "figure12_numeric_digitization": false
+  },
+  "robosuite_wheel_source": {
+    "pypi_release": "1.4.1",
+    "wheel": "robosuite-1.4.1-py3-none-any.whl",
+    "wheel_sha256": "62587cd5888d9d3d813f3ffcc7017f6f77efa618952527a0b9bb139ffd0a3741",
+    "url": "https://files.pythonhosted.org/packages/60/2f/bbcdf3130fc2c53c098d8699048724ac14292795dfb671168d1d5013fa03/robosuite-1.4.1-py3-none-any.whl",
+    "wheel_bytes": 193518002
+  },
+  "legacy_raw_logs_available": false,
+  "currently_running_gpu0_identity": "unknown",
+  "user_confirmation": "baseline_f3.json is a provided archive extraction, not a newly audited raw run",
+  "author_execution_model_confirmed": false
+}
