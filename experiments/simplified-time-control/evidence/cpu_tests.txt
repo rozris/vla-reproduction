@@ -1,0 +1,17 @@
+test_bad_predictions_record_invalid (test_scheduler.SchedulerTests) ... ok
+test_bad_rtt (test_scheduler.SchedulerTests) ... ok
+test_environment_error_and_audit_tamper (test_scheduler.SchedulerTests) ... ok
+test_long_stalls_do_not_consume_budget (test_scheduler.SchedulerTests) ... ok
+test_reference_boundaries (test_scheduler.SchedulerTests) ... ok
+test_success_takes_priority_over_prefetch (test_scheduler.SchedulerTests) ... ok
+test_tail_and_elapsed (test_scheduler.SchedulerTests) ... ok
+test_zero_equals_fixed_zero (test_scheduler.SchedulerTests) ... ok
+test_websocket_input_to_applied_and_tamper (test_model_trace.EndToEnd) ... ok
+test_idle_resets_and_foreign_compute_aborts (test_operations.Operations) ... ok
+test_task_equal_missing_and_no_success (test_operations.Operations) ... ok
+test_unauthorized_execution_before_gpu_or_output (test_operations.Operations) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.224s
+
+OK
