@@ -1,0 +1,120 @@
+"""One reviewed Spatial trial. Launched under the GPU supervisor, in the sim venv."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from time import perf_counter
+
+import numpy as np
+from beyond_eval.environment import create_libero_env
+from beyond_eval.serving.client import RemoteInferenceWorker
+from beyond_eval.serving.protocol import RAW_KEYS
+from libero.libero import benchmark
+
+from audit import record_audit
+from evaluate import evaluate, json_file
+from model_trace import array_hash
+from physics import Physics, digest, stabilize
+
+MODEL = "moojink/openvla-7b-oft-finetuned-libero-spatial"
+REV = "6d0231af0e48c5985f1ff86908f4674b84bc049b"
+MANIFEST = "2ca38e6a23c4e883334e8dcc1642e54c603b9668831b110b83f3114817b0becd"
+
+
+class ModelClient:
+    def __init__(self, args):
+        self.worker = RemoteInferenceWorker(args.url, "openvla_oft", "libero_spatial", timeout=180)
+        self.md = self.worker.metadata
+        expected = dict(precision="bf16", load_in_4bit=False, seed=7, model_id=MODEL,
+                        checkpoint_revision=REV, checkpoint_manifest_sha256=MANIFEST,
+                        compilation="disabled", trace_schema=1)
+        if (not all(self.md.get(k)==v for k,v in expected.items()) or
+                not re.fullmatch(r"[a-f0-9]{32}", self.md.get("trace_session",""))):
+            self.worker.close()
+            raise ValueError("incompatible traced model handshake")
+        self.output = args.output
+        self.session = args.server/"requests"/self.md["trace_session"]
+
+    def predict(self, obs, task):
+        start = perf_counter()
+        prediction = self.worker.submit(obs, task, start).result(timeout=180)
+        measured = perf_counter()-start
+        file = self.session/f"{prediction.request_id:05d}.json"
+        record = json.loads(file.read_text())
+        if (record["request_id"] != prediction.request_id or record["task"] != task
+                or record["session"] != self.md["trace_session"]
+                or record["obs_hash"] != {k: array_hash(obs[k]) for k in RAW_KEYS}):
+            raise RuntimeError("server observed different snapshot or request")
+        with np.load(file.with_suffix(".npz"),allow_pickle=False) as z:
+            raw = z["raw"]
+            if not np.array_equal(prediction.actions,z["canonical"]):
+                raise RuntimeError("transport changed converted actions")
+        return raw, prediction.actions, measured, os.path.relpath(file,self.output/"trace")
+
+
+def main(args):
+    suite = benchmark.get_benchmark_dict()["libero_spatial"]()
+    state = suite.get_task_init_states(args.task)[args.trial]
+    env, task = create_libero_env(suite.get_task(args.task), resolution=256)
+    try:
+        obs = stabilize(env, state)
+        physics = Physics(env)
+        if physics.core.horizon - physics.core.timestep < 220:
+            raise ValueError("environment horizon cannot accommodate 220 actions")
+        client = ModelClient(args)
+        try:
+            origin = physics.integration()
+            warmup = [client.predict(obs,task)[-1] for _ in range(2)]
+            if not np.array_equal(physics.integration(), origin):
+                raise RuntimeError("warmup changed live state")
+            json_file(args.output/"configuration.json", dict(schema=1, task_id=args.task, trial=args.trial,
+                      suite="libero_spatial", overlap_pct=args.p, virtual_rtt_mode=args.mode,
+                      fixed_rtt_ms=args.fixed_ms, policy_action_budget=220, chunk_size=8,
+                      env_seed=0, seed=7, control_ms=50, model_ms=2, stabilization_ms=500,
+                      warmup_trace_paths_relative_to_trace=warmup, initial_state_sha=digest(state),
+                      start_state=physics.telemetry(), start_integration_sha=digest(origin),
+                      policy_metadata=client.md, config_source="../plan.json"))
+            video = None
+            def frame(world, _, pt, vt):
+                camera = world.capture()["agentview_image"]
+                video.stdin.write(camera[::-1,::-1].tobytes())
+            if args.video:
+                video = subprocess.Popen(["ffmpeg","-loglevel","error","-n","-f","rawvideo",
+                          "-pixel_format","rgb24","-video_size","256x256","-framerate","20","-i","-",
+                          "-an","-c:v","libx264","-pix_fmt","yuv420p",str(args.output/"physics.mp4")],
+                          stdin=subprocess.PIPE)
+            try:
+                evaluate(physics,lambda sample,rid: client.predict(sample,task),args.output/"trace",
+                         p=args.p,mode=args.mode,fixed_ms=args.fixed_ms,frame=frame if video else None)
+            finally:
+                if video:
+                    video.stdin.close()
+                    if video.wait() != 0:
+                        raise RuntimeError("video encoder failed")
+            record_audit(args.output/"trace",args.p,220)
+        finally:
+            client.worker.close()
+    finally:
+        env.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--server", type=Path, required=True)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--task", type=int, required=True)
+    parser.add_argument("--trial", type=int, required=True)
+    parser.add_argument("--p", type=int, required=True)
+    parser.add_argument("--mode", required=True)
+    parser.add_argument("--fixed-ms", type=float)
+    parser.add_argument("--video", action="store_true")
+    args = parser.parse_args()
+    args.output.mkdir(exist_ok=False)
+    try:
+        main(args)
+    except Exception as error:
+        json_file(args.output/"invalid.json",dict(valid=False,reason=type(error).__name__,message=str(error)))
+        raise
