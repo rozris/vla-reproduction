@@ -1,4 +1,5 @@
 """LIBERO-Spatial / robosuite 1.4.1 endpoint observation on isolated MjData."""
+
 from hashlib import sha256
 from importlib.metadata import version
 
@@ -34,7 +35,7 @@ def stabilize(env, initial):
         obs, _, done, _ = step_with_hold(env, dummy, "hold_target" if index else None)
         if done or core.done:
             raise RuntimeError("terminal during Stage E stabilization")
-    if abs(core.sim.data.time - start - .5) > 2e-7:
+    if abs(core.sim.data.time - start - 0.5) > 2e-7:
         raise RuntimeError("invalid stabilization duration")
     return obs
 
@@ -46,10 +47,15 @@ class Physics:
         self.sim = self.core.sim
         self.model = self.sim.model._model
         self.data = self.sim.data._data
-        self.robot, = self.core.robots
-        if (version("robosuite") != "1.4.1" or version("mujoco") != "3.3.2"
-                or self.core.control_freq != 20 or self.core.control_timestep != DT
-                or self.core.model_timestep != .002 or self.model.opt.timestep != .002):
+        (self.robot,) = self.core.robots
+        if (
+            version("robosuite") != "1.4.1"
+            or version("mujoco") != "3.3.2"
+            or self.core.control_freq != 20
+            or self.core.control_timestep != DT
+            or self.core.model_timestep != 0.002
+            or self.model.opt.timestep != 0.002
+        ):
             raise ValueError("unsupported simulator or control rate")
         self.scratch = MjData(self.sim.model)
         self.origin = self.data.time
@@ -73,17 +79,23 @@ class Physics:
 
     def telemetry(self):
         state, data = self.synchronized_data()
-        return dict(state_sha=digest(state), qpos=data.qpos.tolist(), qvel=data.qvel.tolist(),
-                    eef=data.site_xpos[self.robot.eef_site_id].tolist(),
-                    objects={name: [*data.xpos[i], *data.xquat[i]] for name, i in self.objects.items()})
+        return dict(
+            state_sha=digest(state),
+            qpos=data.qpos.tolist(),
+            qvel=data.qvel.tolist(),
+            eef=data.site_xpos[self.robot.eef_site_id].tolist(),
+            objects={name: [*data.xpos[i], *data.xquat[i]] for name, i in self.objects.items()},
+        )
 
     def capture(self):
         before, data = self.synchronized_data()
         robot = self.robot
         body = self.sim.model.body_name2id(robot.robot_model.eef_name)
-        obs = dict(robot0_eef_pos=data.site_xpos[robot.eef_site_id],
-                   robot0_eef_quat=T.convert_quat(data.xquat[body], to="xyzw"),
-                   robot0_gripper_qpos=data.qpos[robot._ref_gripper_joint_pos_indexes])
+        obs = dict(
+            robot0_eef_pos=data.site_xpos[robot.eef_site_id],
+            robot0_eef_quat=T.convert_quat(data.xquat[body], to="xyzw"),
+            robot0_gripper_qpos=data.qpos[robot._ref_gripper_joint_pos_indexes],
+        )
         ctx = self.sim._render_context_offscreen
         orientation = IMAGE_CONVENTION_MAPPING[macros.IMAGE_CONVENTION]
         # Use the native camera convention, visual options and resources. Only the
@@ -116,12 +128,13 @@ class Physics:
         def counted():
             t = self.data.time
             original()
-            if abs(self.data.time - t - .002) > 1e-9:
+            if abs(self.data.time - t - 0.002) > 1e-9:
                 raise RuntimeError("unexpected internal integration interval")
             self.last_ticks += 1
 
         # Scope the counter even if env.step raises.
         from unittest.mock import patch
+
         with patch.object(self.sim, "step", counted):
             obs, _, success, _ = self.env.step(action)
         if self.last_ticks != 25 or abs(self.data.time - before - DT) > 2e-7:

@@ -1,4 +1,5 @@
 """One reviewed Spatial trial. Launched under the GPU supervisor, in the sim venv."""
+
 import argparse
 import json
 import os
@@ -25,40 +26,52 @@ class ModelClient:
     def __init__(self, args):
         self.worker = RemoteInferenceWorker(args.url, "openvla_oft", "libero_spatial", timeout=180)
         self.md = self.worker.metadata
-        expected = dict(precision="bf16", load_in_4bit=False, seed=7, model_id=MODEL,
-                        checkpoint_revision=REV, checkpoint_manifest_sha256=MANIFEST,
-                        compilation="disabled", trace_schema=1)
-        if (not all(self.md.get(k)==v for k,v in expected.items()) or
-                not re.fullmatch(r"[a-f0-9]{32}", self.md.get("trace_session",""))):
+        expected = dict(
+            precision="bf16",
+            load_in_4bit=False,
+            seed=7,
+            model_id=MODEL,
+            checkpoint_revision=REV,
+            checkpoint_manifest_sha256=MANIFEST,
+            compilation="disabled",
+            trace_schema=1,
+        )
+        if not all(self.md.get(k) == v for k, v in expected.items()) or not re.fullmatch(
+            r"[a-f0-9]{32}", self.md.get("trace_session", "")
+        ):
             self.worker.close()
             raise ValueError("incompatible traced model handshake")
         self.output = args.output
-        self.session = args.server/"requests"/self.md["trace_session"]
+        self.session = args.server / "requests" / self.md["trace_session"]
 
     def predict(self, obs, task):
         start = perf_counter()
         prediction = self.worker.submit(obs, task, start).result(timeout=180)
-        measured = perf_counter()-start
+        measured = perf_counter() - start
         receipt = json.loads(self.worker.connection.recv(timeout=180))
         if receipt.get("trace_complete") != prediction.request_id:
             raise RuntimeError(f"model trace failed: {receipt}")
-        file = self.session/f"{prediction.request_id:05d}.json"
+        file = self.session / f"{prediction.request_id:05d}.json"
         record = json.loads(file.read_text())
-        if (record["request_id"] != prediction.request_id or record["task"] != task
-                or record["sha256"] != receipt["sha256"]
-                or record["session"] != self.md["trace_session"]
-                or record["obs_hash"] != {k: array_hash(obs[k]) for k in RAW_KEYS}):
+        if (
+            record["request_id"] != prediction.request_id
+            or record["task"] != task
+            or record["sha256"] != receipt["sha256"]
+            or record["session"] != self.md["trace_session"]
+            or record["obs_hash"] != {k: array_hash(obs[k]) for k in RAW_KEYS}
+        ):
             raise RuntimeError("server observed different snapshot or request")
-        with np.load(file.with_suffix(".npz"),allow_pickle=False) as z:
+        with np.load(file.with_suffix(".npz"), allow_pickle=False) as z:
             raw = z["raw"]
-            if not np.array_equal(prediction.actions,z["canonical"]):
+            if not np.array_equal(prediction.actions, z["canonical"]):
                 raise RuntimeError("transport changed converted actions")
-        return raw, prediction.actions, measured, os.path.relpath(file,self.output/"trace")
+        return raw, prediction.actions, measured, os.path.relpath(file, self.output / "trace")
 
 
 def main(args, *, fixture=False):
     from libero.libero import benchmark
     from physics import Physics, digest, stabilize
+
     suite = benchmark.get_benchmark_dict()["libero_spatial"]()
     state = suite.get_task_init_states(args.task)[args.trial]
     env, task = create_libero_env(suite.get_task(args.task), resolution=256)
@@ -72,38 +85,87 @@ def main(args, *, fixture=False):
             if bool(client.md.get("synthetic_fixture")) != fixture:
                 raise ValueError("unexpected policy type")
             if not fixture:
-                startup = json.loads((args.server/"policy_metadata.json").read_text())
+                startup = json.loads((args.server / "policy_metadata.json").read_text())
                 if client.md["server_instance"] != startup["server_instance"]:
                     raise ValueError("connected to another model process")
             origin = physics.integration()
-            warmup = [client.predict(obs,task)[-1] for _ in range(2)]
+            warmup = [client.predict(obs, task)[-1] for _ in range(2)]
             if not np.array_equal(physics.integration(), origin):
                 raise RuntimeError("warmup changed live state")
-            json_file(args.output/"configuration.json", dict(schema=1, task_id=args.task, trial=args.trial,
-                      suite="libero_spatial", overlap_pct=args.p, virtual_rtt_mode=args.mode,
-                      fixed_rtt_ms=args.fixed_ms, policy_action_budget=220, chunk_size=8,
-                      env_seed=0, seed=7, control_ms=50, model_ms=2, stabilization_ms=500,
-                      warmup_trace_paths_relative_to_trace=warmup, initial_state_sha=digest(state),
-                      start_state=physics.telemetry(), start_integration_sha=digest(origin),
-                      policy_metadata=client.md, task_language=task, config_source="../../plan.json"))
+            json_file(
+                args.output / "configuration.json",
+                dict(
+                    schema=1,
+                    task_id=args.task,
+                    trial=args.trial,
+                    suite="libero_spatial",
+                    overlap_pct=args.p,
+                    virtual_rtt_mode=args.mode,
+                    fixed_rtt_ms=args.fixed_ms,
+                    policy_action_budget=220,
+                    chunk_size=8,
+                    env_seed=0,
+                    seed=7,
+                    control_ms=50,
+                    model_ms=2,
+                    stabilization_ms=500,
+                    warmup_trace_paths_relative_to_trace=warmup,
+                    initial_state_sha=digest(state),
+                    start_state=physics.telemetry(),
+                    start_integration_sha=digest(origin),
+                    policy_metadata=client.md,
+                    task_language=task,
+                    config_source="../../plan.json",
+                ),
+            )
             video = None
+
             def frame(world, _, pt, vt):
                 camera = world.capture()["agentview_image"]
-                video.stdin.write(camera[::-1,::-1].tobytes())
+                video.stdin.write(camera[::-1, ::-1].tobytes())
+
             if args.video:
-                video = subprocess.Popen(["ffmpeg","-loglevel","error","-n","-f","rawvideo",
-                          "-pixel_format","rgb24","-video_size","256x256","-framerate","20","-i","-",
-                          "-an","-c:v","libx264","-pix_fmt","yuv420p",str(args.output/"physics.mp4")],
-                          stdin=subprocess.PIPE)
+                video = subprocess.Popen(
+                    [
+                        "ffmpeg",
+                        "-loglevel",
+                        "error",
+                        "-n",
+                        "-f",
+                        "rawvideo",
+                        "-pixel_format",
+                        "rgb24",
+                        "-video_size",
+                        "256x256",
+                        "-framerate",
+                        "20",
+                        "-i",
+                        "-",
+                        "-an",
+                        "-c:v",
+                        "libx264",
+                        "-pix_fmt",
+                        "yuv420p",
+                        str(args.output / "physics.mp4"),
+                    ],
+                    stdin=subprocess.PIPE,
+                )
             try:
-                evaluate(physics,lambda sample,rid: client.predict(sample,task),args.output/"trace",
-                         p=args.p,mode=args.mode,fixed_ms=args.fixed_ms,frame=frame if video else None)
+                evaluate(
+                    physics,
+                    lambda sample, rid: client.predict(sample, task),
+                    args.output / "trace",
+                    p=args.p,
+                    mode=args.mode,
+                    fixed_ms=args.fixed_ms,
+                    frame=frame if video else None,
+                )
             finally:
                 if video:
                     video.stdin.close()
                     if video.wait() != 0:
                         raise RuntimeError("video encoder failed")
-            record_audit(args.output/"trace",args.p,220)
+            record_audit(args.output / "trace", args.p, 220)
         finally:
             client.worker.close()
     finally:
@@ -126,5 +188,8 @@ if __name__ == "__main__":
     try:
         main(args)
     except Exception as error:
-        json_file(args.output/"invalid.json",dict(valid=False,reason=type(error).__name__,message=str(error)))
+        json_file(
+            args.output / "invalid.json",
+            dict(valid=False, reason=type(error).__name__, message=str(error)),
+        )
         raise

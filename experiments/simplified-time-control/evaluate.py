@@ -1,4 +1,5 @@
 """Sequential host execution of the continuous-time virtual FIFO contract."""
+
 import csv
 import hashlib
 import json
@@ -9,7 +10,7 @@ from time import perf_counter
 import numpy as np
 from beyond_eval.serving.protocol import validate_actions
 
-DT = .05
+DT = 0.05
 EPS = 1e-10
 THRESHOLD = {0: 8, 10: 7, 25: 6, 50: 4}
 
@@ -34,8 +35,7 @@ def save_arrays(path, values):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=220,
-             frame=None):
+def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=220, frame=None):
     """predict(obs, request_id) returns (raw, canonical, measured_sec, model_trace)."""
     if p not in THRESHOLD or not 1 <= limit <= 220 or mode not in ("zero", "fixed", "measured"):
         raise ValueError("unsupported experiment condition")
@@ -48,7 +48,7 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
     for name in ("observations", "actions"):
         (folder / name).mkdir()
     requests, actions = [], []
-    s = waited = 0.
+    s = waited = 0.0
     active = pending = None
     stalls = 0
     success = False
@@ -73,20 +73,34 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
             raise ValueError("invalid raw action chunk")
         if not math.isfinite(measured) or measured < 0:
             raise ValueError("invalid measured RTT")
-        latency = {"zero": 0., "measured": measured, "fixed": (fixed_ms or 0.) / 1000}[mode]
+        latency = {"zero": 0.0, "measured": measured, "fixed": (fixed_ms or 0.0) / 1000}[mode]
         if latency > 180:
             raise TimeoutError("virtual RTT exceeds 180 s")
         chunk_path = f"actions/{rid:04d}.npz"
         chunk_hash = save_arrays(folder / chunk_path, dict(raw=raw, canonical=values))
-        rec = dict(request_id=rid, snapshot=snapshot, snapshot_sha256=sample_hash,
-                   model_trace=model_trace, chunk=chunk_path, chunk_sha256=chunk_hash,
-                   source_chunk=active["row"]["request_id"] if active else None,
-                   completed_in_source=active["row"]["used"] if active else 0,
-                   remaining_in_source=8-active["row"]["used"] if active else 0,
-                   capture_count=len(actions), capture_physics_s=capture_p, capture_virtual_s=s,
-                   sensor_available_s=s, request_virtual_s=s, ready_virtual_s=s+latency,
-                   measured_rtt_s=measured, virtual_rtt_s=latency, install_s=None,
-                   first_apply_s=None, used=0, unused=8)
+        rec = dict(
+            request_id=rid,
+            snapshot=snapshot,
+            snapshot_sha256=sample_hash,
+            model_trace=model_trace,
+            chunk=chunk_path,
+            chunk_sha256=chunk_hash,
+            source_chunk=active["row"]["request_id"] if active else None,
+            completed_in_source=active["row"]["used"] if active else 0,
+            remaining_in_source=8 - active["row"]["used"] if active else 0,
+            capture_count=len(actions),
+            capture_physics_s=capture_p,
+            capture_virtual_s=s,
+            sensor_available_s=s,
+            request_virtual_s=s,
+            ready_virtual_s=s + latency,
+            measured_rtt_s=measured,
+            virtual_rtt_s=latency,
+            install_s=None,
+            first_apply_s=None,
+            used=0,
+            unused=8,
+        )
         requests.append(rec)
         return dict(row=rec, raw=raw, values=values, marked=False)
 
@@ -126,20 +140,33 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
             applied = active["values"][i].copy()
             p0 = physics.elapsed()
             begin = physics.telemetry()
-            event("action_begin", s, request_id=row["request_id"], action_index=i+1)
+            event("action_begin", s, request_id=row["request_id"], action_index=i + 1)
             success = physics.step(applied.tolist())
             end = s + DT
             mark_ready(pending, end)
             p1 = physics.elapsed()
             after = physics.telemetry()
-            actions.append(dict(request_id=row["request_id"], action_index=i+1, completed=len(actions)+1,
-                                start_s=s, end_s=end, physics_start_s=p0, physics_end_s=p1,
-                                raw=json.dumps(active["raw"][i].tolist()), applied=json.dumps(applied.tolist()),
-                                internal_ticks=physics.last_ticks, env_steps=1,
-                                physical_staleness_s=p0-row["capture_physics_s"],
-                                virtual_staleness_s=s-row["capture_virtual_s"],
-                                policy_step_staleness=len(actions)-row["capture_count"],
-                                state_before=json.dumps(begin), state_after=json.dumps(after), success=success))
+            actions.append(
+                dict(
+                    request_id=row["request_id"],
+                    action_index=i + 1,
+                    completed=len(actions) + 1,
+                    start_s=s,
+                    end_s=end,
+                    physics_start_s=p0,
+                    physics_end_s=p1,
+                    raw=json.dumps(active["raw"][i].tolist()),
+                    applied=json.dumps(applied.tolist()),
+                    internal_ticks=physics.last_ticks,
+                    env_steps=1,
+                    physical_staleness_s=p0 - row["capture_physics_s"],
+                    virtual_staleness_s=s - row["capture_virtual_s"],
+                    policy_step_staleness=len(actions) - row["capture_count"],
+                    state_before=json.dumps(begin),
+                    state_after=json.dumps(after),
+                    success=success,
+                )
+            )
             row["used"] += 1
             row["unused"] -= 1
             s = end
@@ -155,30 +182,56 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
                 mark_ready(pending, s)
         physical = physics.elapsed()
         r_sum = sum(r["virtual_rtt_s"] for r in requests)
-        tail = sum(max(0., r["ready_virtual_s"]-s) for r in requests)
+        tail = sum(max(0.0, r["ready_virtual_s"] - s) for r in requests)
         hidden = r_sum - waited - tail
-        if (abs(physical-len(actions)*DT) > 2e-7 or abs(s-physical-waited) > 2e-7
-                or min(waited, hidden, tail) < -EPS):
+        if (
+            abs(physical - len(actions) * DT) > 2e-7
+            or abs(s - physical - waited) > 2e-7
+            or min(waited, hidden, tail) < -EPS
+        ):
             raise RuntimeError("episode timing conservation failed")
         reason = "success" if success else "policy_budget"
         event("terminal", s, reason=reason)
-        summary = dict(success=success, valid=True, termination_reason=reason, policy_actions=len(actions),
-                       physics_elapsed_sec=physical, elapsed_virtual_sec=s, exposed_wait_sec=waited,
-                       total_virtual_rtt_sec=r_sum, task_time_sum_sec=physical+r_sum,
-                       hidden_rtt_before_terminal_sec=max(0., hidden), unrealized_rtt_after_terminal_sec=tail,
-                       successful_task_time_sum_sec=physical+r_sum if success else None,
-                       successful_elapsed_virtual_sec=s if success else None,
-                       successful_physics_sec=physical if success else None, stall_count=stalls,
-                       mean_measured_rtt_sec=float(np.mean([r["measured_rtt_s"] for r in requests])),
-                       mean_physical_staleness_sec=float(np.mean([a["physical_staleness_s"] for a in actions])),
-                       mean_virtual_staleness_sec=float(np.mean([a["virtual_staleness_s"] for a in actions])),
-                       host_wall_sec=perf_counter()-wall)
+        summary = dict(
+            success=success,
+            valid=True,
+            termination_reason=reason,
+            policy_actions=len(actions),
+            physics_elapsed_sec=physical,
+            elapsed_virtual_sec=s,
+            exposed_wait_sec=waited,
+            total_virtual_rtt_sec=r_sum,
+            task_time_sum_sec=physical + r_sum,
+            hidden_rtt_before_terminal_sec=max(0.0, hidden),
+            unrealized_rtt_after_terminal_sec=tail,
+            successful_task_time_sum_sec=physical + r_sum if success else None,
+            successful_elapsed_virtual_sec=s if success else None,
+            successful_physics_sec=physical if success else None,
+            stall_count=stalls,
+            mean_measured_rtt_sec=float(np.mean([r["measured_rtt_s"] for r in requests])),
+            mean_physical_staleness_sec=float(
+                np.mean([a["physical_staleness_s"] for a in actions])
+            ),
+            mean_virtual_staleness_sec=float(np.mean([a["virtual_staleness_s"] for a in actions])),
+            host_wall_sec=perf_counter() - wall,
+        )
         csv_file(folder / "episodes.csv", [summary])
         return summary
     except Exception as err:
         event("terminal", s, reason=type(err).__name__, message=str(err))
-        csv_file(folder / "episodes.csv", [dict(valid=False, success=None, termination_reason=type(err).__name__,
-                                              message=str(err), completed=len(actions), physics_elapsed_sec=physics.elapsed())])
+        csv_file(
+            folder / "episodes.csv",
+            [
+                dict(
+                    valid=False,
+                    success=None,
+                    termination_reason=type(err).__name__,
+                    message=str(err),
+                    completed=len(actions),
+                    physics_elapsed_sec=physics.elapsed(),
+                )
+            ],
+        )
         raise
     finally:
         stream.close()

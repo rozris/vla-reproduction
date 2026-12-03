@@ -1,4 +1,5 @@
 """Independent on-disk request, action, clock and artifact checks."""
+
 import csv
 import hashlib
 import json
@@ -20,17 +21,21 @@ def model_record(folder, relative, session, remote_id, task):
         raise ValueError("wrong model session or wire request ID")
     rec = json.loads(path.read_text())
     payload = path.with_suffix(".npz")
-    if (rec["session"] != session or rec["request_id"] != remote_id or rec["task"] != task
-            or hashlib.sha256(payload.read_bytes()).hexdigest() != rec["sha256"]):
+    if (
+        rec["session"] != session
+        or rec["request_id"] != remote_id
+        or rec["task"] != task
+        or hashlib.sha256(payload.read_bytes()).hexdigest() != rec["sha256"]
+    ):
         raise ValueError("model trace identity or SHA256 mismatch")
     with np.load(payload, allow_pickle=False) as data:
         # Check the effective predict_action boundary, including attention_mask if supplied.
-        if not {"input_ids","pixel_values","proprio","raw","canonical"} <= set(data):
+        if not {"input_ids", "pixel_values", "proprio", "raw", "canonical"} <= set(data):
             raise ValueError("incomplete model input trace")
-        for key in set(data)-{"raw","canonical"}:
+        for key in set(data) - {"raw", "canonical"}:
             sig = rec["signature"][key]
             dtype = sig["dtype"].removeprefix("torch.")
-            stored = "uint16" if dtype=="bfloat16" else dtype
+            stored = "uint16" if dtype == "bfloat16" else dtype
             if list(data[key].shape) != sig["shape"] or str(data[key].dtype) != stored:
                 raise ValueError(f"model input representation mismatch: {key}")
         return rec, data["raw"], data["canonical"]
@@ -40,101 +45,155 @@ def audit(folder, p, limit):
     folder = Path(folder)
     req = read_csv(folder / "inference_requests.csv")
     acts = read_csv(folder / "action_trace.csv")
-    ep, = read_csv(folder / "episodes.csv")
+    (ep,) = read_csv(folder / "episodes.csv")
     events = [json.loads(s) for s in (folder / "events.jsonl").read_text().splitlines()]
+
     def check(ok, message):
         if not ok:
             raise ValueError(message)
+
     def close(a, b):
-        check(abs(float(a)-float(b)) < 2e-7, f"timing discrepancy {a} vs {b}")
+        check(abs(float(a) - float(b)) < 2e-7, f"timing discrepancy {a} vs {b}")
+
     check(ep["valid"] == "True" and acts and req, "invalid episode")
-    check(events[0]["event"] == "evaluation_start" and events[-1]["event"] == "terminal", "event endpoints")
-    check(all(b["virtual_s"] >= a["virtual_s"]-1e-10 for a,b in zip(events,events[1:])), "nonmonotonic events")
-    config_file = folder.parent/"configuration.json"
+    check(
+        events[0]["event"] == "evaluation_start" and events[-1]["event"] == "terminal",
+        "event endpoints",
+    )
+    check(
+        all(b["virtual_s"] >= a["virtual_s"] - 1e-10 for a, b in zip(events, events[1:])),
+        "nonmonotonic events",
+    )
+    config_file = folder.parent / "configuration.json"
     config = json.loads(config_file.read_text()) if config_file.is_file() else None
     if config:
         session = config["policy_metadata"]["trace_session"]
         task = config["task_language"]
         warmups = config["warmup_trace_paths_relative_to_trace"]
-        check(len(warmups)==2, "expected two isolated warmups")
-        for j,path in enumerate(warmups,1):
-            model_record(folder,path,session,j,task)
+        check(len(warmups) == 2, "expected two isolated warmups")
+        for j, path in enumerate(warmups, 1):
+            model_record(folder, path, session, j, task)
     chunks = []
-    for i,r in enumerate(req):
+    for i, r in enumerate(req):
+
+        def event_times(kind):
+            return [
+                e["virtual_s"]
+                for e in events
+                if e["event"] == kind and e.get("request_id") == i + 1
+            ]
+
+        for kind, column in (
+            ("request", "request_virtual_s"),
+            ("snapshot", "capture_virtual_s"),
+            ("ready", "ready_virtual_s"),
+            ("install", "install_s"),
+        ):
+            due = r[column] != "" and float(r[column]) <= float(acts[-1]["end_s"]) + 1e-10
+            times = event_times(kind)
+            check(len(times) == int(due), f"unexpected {kind} event count for request {i + 1}")
+            if due:
+                close(times[0], r[column])
         n = int(r["capture_count"])
-        check(int(r["request_id"]) == i+1 and n == (0 if i==0 else (i-1)*8+THRESHOLD[p]), "request boundary")
-        close(r["request_virtual_s"], acts[n-1]["end_s"] if n else 0)
-        close(r["capture_physics_s"], n*DT)
+        check(
+            int(r["request_id"]) == i + 1 and n == (0 if i == 0 else (i - 1) * 8 + THRESHOLD[p]),
+            "request boundary",
+        )
+        close(r["request_virtual_s"], acts[n - 1]["end_s"] if n else 0)
+        close(r["capture_physics_s"], n * DT)
         close(r["capture_virtual_s"], r["request_virtual_s"])
         close(r["sensor_available_s"], r["request_virtual_s"])
-        close(r["ready_virtual_s"], float(r["request_virtual_s"])+float(r["virtual_rtt_s"]))
-        for pathkey, hashkey in (("chunk","chunk_sha256"), ("snapshot","snapshot_sha256")):
-            check(hashlib.sha256((folder/r[pathkey]).read_bytes()).hexdigest()==r[hashkey], "artifact checksum")
-        with np.load(folder/r["chunk"], allow_pickle=False) as z:
-            chunks.append((z["raw"],z["canonical"]))
+        close(r["ready_virtual_s"], float(r["request_virtual_s"]) + float(r["virtual_rtt_s"]))
+        for pathkey, hashkey in (("chunk", "chunk_sha256"), ("snapshot", "snapshot_sha256")):
+            check(
+                hashlib.sha256((folder / r[pathkey]).read_bytes()).hexdigest() == r[hashkey],
+                "artifact checksum",
+            )
+        with np.load(folder / r["chunk"], allow_pickle=False) as z:
+            chunks.append((z["raw"], z["canonical"]))
         if config:
-            rec, raw, canonical = model_record(folder,r["model_trace"],session,i+3,task)
-            check(np.array_equal(raw,chunks[-1][0]) and np.array_equal(canonical,chunks[-1][1]),
-                  "server outputs differ from saved chunk")
-            with np.load(folder/r["snapshot"],allow_pickle=False) as snap:
-                hashes = {k:hashlib.sha256(snap[k].tobytes()).hexdigest() for k in snap}
+            rec, raw, canonical = model_record(folder, r["model_trace"], session, i + 3, task)
+            check(
+                np.array_equal(raw, chunks[-1][0]) and np.array_equal(canonical, chunks[-1][1]),
+                "server outputs differ from saved chunk",
+            )
+            with np.load(folder / r["snapshot"], allow_pickle=False) as snap:
+                hashes = {k: hashlib.sha256(snap[k].tobytes()).hexdigest() for k in snap}
             check(rec["obs_hash"] == hashes, "model request differs from saved observation")
         elif r["model_trace"] != "scripted":
             raise ValueError("missing model episode configuration")
-        used = min(8, max(0, len(acts)-8*i))
-        check(int(r["used"]) == used and int(r["unused"]) == 8-used, "terminal remainder")
+        used = min(8, max(0, len(acts) - 8 * i))
+        check(int(r["used"]) == used and int(r["unused"]) == 8 - used, "terminal remainder")
         if used:
-            start = max(float(r["ready_virtual_s"]), float(acts[8*i-1]["end_s"]) if i else 0)
+            start = max(float(r["ready_virtual_s"]), float(acts[8 * i - 1]["end_s"]) if i else 0)
             close(r["first_apply_s"], start)
             close(r["install_s"], start)
-    waits = 0.
-    previous = 0.
-    for n,a in enumerate(acts):
-        rid,index = divmod(n,8)
-        check(int(a["request_id"]) == rid+1 and int(a["action_index"]) == index+1, "FIFO")
+    waits = 0.0
+    previous = 0.0
+    for n, a in enumerate(acts):
+        rid, index = divmod(n, 8)
+        check(int(a["request_id"]) == rid + 1 and int(a["action_index"]) == index + 1, "FIFO")
         r = req[rid]
-        start,end = float(a["start_s"]),float(a["end_s"])
-        close(start, float(r["first_apply_s"])+index*DT)
-        close(end-start,DT)
-        close(a["physics_start_s"],n*DT)
-        close(a["physics_end_s"],(n+1)*DT)
-        close(a["virtual_staleness_s"],start-float(r["capture_virtual_s"]))
-        close(a["physical_staleness_s"],n*DT-float(r["capture_physics_s"]))
-        check(int(a["policy_step_staleness"]) == n-int(r["capture_count"]), "action age")
-        check(int(a["internal_ticks"])==25 and int(a["env_steps"])==1, "step count")
-        check(np.array_equal(json.loads(a["raw"]),chunks[rid][0][index]), "raw action")
-        check(np.array_equal(json.loads(a["applied"]),chunks[rid][1][index]), "canonical/apply mismatch")
+        start, end = float(a["start_s"]), float(a["end_s"])
+        close(start, float(r["first_apply_s"]) + index * DT)
+        close(end - start, DT)
+        close(a["physics_start_s"], n * DT)
+        close(a["physics_end_s"], (n + 1) * DT)
+        close(a["virtual_staleness_s"], start - float(r["capture_virtual_s"]))
+        close(a["physical_staleness_s"], n * DT - float(r["capture_physics_s"]))
+        check(int(a["policy_step_staleness"]) == n - int(r["capture_count"]), "action age")
+        check(int(a["internal_ticks"]) == 25 and int(a["env_steps"]) == 1, "step count")
+        check(np.array_equal(json.loads(a["raw"]), chunks[rid][0][index]), "raw action")
+        check(
+            np.array_equal(json.loads(a["applied"]), chunks[rid][1][index]),
+            "canonical/apply mismatch",
+        )
         if n:
-            check(acts[n-1]["state_after"] == a["state_before"], "state changed between actions")
-        waits += start-previous
+            check(acts[n - 1]["state_after"] == a["state_before"], "state changed between actions")
+        waits += start - previous
         previous = end
+    starts = [e for e in events if e["event"] == "stall_begin"]
+    stops = [e for e in events if e["event"] == "stall_end"]
+    check(len(starts) == len(stops), "missing stall boundary")
+    for begin, end in zip(starts, stops):
+        close(begin["physics_s"], end["physics_s"])
+        check(end["virtual_s"] > begin["virtual_s"], "empty stall")
+    close(waits, sum(b["virtual_s"] - a["virtual_s"] for a, b in zip(starts, stops)))
     total = sum(float(r["virtual_rtt_s"]) for r in req)
-    tail = sum(max(0,float(r["ready_virtual_s"])-previous) for r in req)
+    tail = sum(max(0, float(r["ready_virtual_s"]) - previous) for r in req)
     close(ep["elapsed_virtual_sec"], previous)
     close(ep["exposed_wait_sec"], waits)
-    close(ep["task_time_sum_sec"],len(acts)*DT+total)
-    close(ep["total_virtual_rtt_sec"],total)
-    close(ep["unrealized_rtt_after_terminal_sec"],tail)
-    close(ep["hidden_rtt_before_terminal_sec"],total-waits-tail)
-    check(len(acts)==limit or ep["success"]=="True","premature end")
-    close(ep["physics_elapsed_sec"],len(acts)*DT)
-    close(ep["policy_actions"],len(acts))
-    check(acts[-1]["success"]==ep["success"] and not any(a["success"]=="True" for a in acts[:-1]),
-          "terminal success inconsistent")
-    check(sum(e["event"]=="stall_begin" for e in events) == int(ep["stall_count"]), "stall count")
-    return dict(passed=True, actions=len(acts), requests=len(req), max_actions=limit,
-                audit_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+    close(ep["task_time_sum_sec"], len(acts) * DT + total)
+    close(ep["total_virtual_rtt_sec"], total)
+    close(ep["unrealized_rtt_after_terminal_sec"], tail)
+    close(ep["hidden_rtt_before_terminal_sec"], total - waits - tail)
+    check(len(acts) == limit or ep["success"] == "True", "premature end")
+    close(ep["physics_elapsed_sec"], len(acts) * DT)
+    close(ep["policy_actions"], len(acts))
+    check(
+        acts[-1]["success"] == ep["success"] and not any(a["success"] == "True" for a in acts[:-1]),
+        "terminal success inconsistent",
+    )
+    check(sum(e["event"] == "stall_begin" for e in events) == int(ep["stall_count"]), "stall count")
+    return dict(
+        passed=True,
+        actions=len(acts),
+        requests=len(req),
+        max_actions=limit,
+        audit_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+    )
 
 
-def record_audit(folder,p,limit):
+def record_audit(folder, p, limit):
     try:
-        result = audit(folder,p,limit)
+        result = audit(folder, p, limit)
     except Exception as exc:
-        json_file(folder/"timing_audit.json",dict(passed=False,message=str(exc)))
+        json_file(folder / "timing_audit.json", dict(passed=False, message=str(exc)))
         raise
-    json_file(folder/"timing_audit.json",result)
+    json_file(folder / "timing_audit.json", result)
 
 
 if __name__ == "__main__":
     import sys
+
     print(json.dumps(audit(Path(sys.argv[1]), int(sys.argv[2]), 220)))
