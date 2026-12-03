@@ -29,8 +29,9 @@ def recorded_prediction(backend, obs, task):
                 signature[name] = {"dtype": str(tensor.dtype), "shape": list(tensor.shape)}
                 # NumPy cannot represent BF16 directly. Preserve ALL original bits.
                 if tensor.dtype == torch.bfloat16:
-                    tensor = tensor.view(torch.uint16)
-                inputs[name] = tensor.numpy().copy()
+                    inputs[name] = tensor.view(torch.int16).numpy().view(np.uint16).copy()
+                else:
+                    inputs[name] = tensor.numpy().copy()
             elif isinstance(value, np.ndarray):
                 inputs[name] = value.copy()
                 signature[name] = {"dtype": str(value.dtype), "shape": list(value.shape)}
@@ -81,7 +82,7 @@ def serve_recorded(backend, metadata, root, host, port):
                 target = folder / f"{rid:05d}.npz"
                 sha = save_arrays(target, {**inputs, "raw": raw, "canonical": canonical})
                 json_file(target.with_suffix(".json"), dict(request_id=rid, session=session, signature=signature,
-                          task=rec["task"], sha256=sha, obs_hash={k: array_hash(v) for k, v in obs.items()}))
+                          server_inference_ms=taken, task=rec["task"], sha256=sha, obs_hash={k: array_hash(v) for k, v in obs.items()}))
                 connection.send(pack(actions=canonical, server_inference_ms=np.asarray(taken),
                                      request_id=np.asarray(rid)))
             except Exception as exc:

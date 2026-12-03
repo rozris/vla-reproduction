@@ -14,6 +14,28 @@ def read_csv(path):
         return list(csv.DictReader(f))
 
 
+def model_record(folder, relative, session, remote_id, task):
+    path = (folder / relative).resolve()
+    if path.parent.name != session or path.name != f"{remote_id:05d}.json":
+        raise ValueError("wrong model session or wire request ID")
+    rec = json.loads(path.read_text())
+    payload = path.with_suffix(".npz")
+    if (rec["session"] != session or rec["request_id"] != remote_id or rec["task"] != task
+            or hashlib.sha256(payload.read_bytes()).hexdigest() != rec["sha256"]):
+        raise ValueError("model trace identity or SHA256 mismatch")
+    with np.load(payload, allow_pickle=False) as data:
+        # Check the effective predict_action boundary, including attention_mask if supplied.
+        if not {"input_ids","pixel_values","proprio","raw","canonical"} <= set(data):
+            raise ValueError("incomplete model input trace")
+        for key in set(data)-{"raw","canonical"}:
+            sig = rec["signature"][key]
+            dtype = sig["dtype"].removeprefix("torch.")
+            stored = "uint16" if dtype=="bfloat16" else dtype
+            if list(data[key].shape) != sig["shape"] or str(data[key].dtype) != stored:
+                raise ValueError(f"model input representation mismatch: {key}")
+        return rec, data["raw"], data["canonical"]
+
+
 def audit(folder, p, limit):
     folder = Path(folder)
     req = read_csv(folder / "inference_requests.csv")
@@ -28,6 +50,15 @@ def audit(folder, p, limit):
     check(ep["valid"] == "True" and acts and req, "invalid episode")
     check(events[0]["event"] == "evaluation_start" and events[-1]["event"] == "terminal", "event endpoints")
     check(all(b["virtual_s"] >= a["virtual_s"]-1e-10 for a,b in zip(events,events[1:])), "nonmonotonic events")
+    config_file = folder.parent/"configuration.json"
+    config = json.loads(config_file.read_text()) if config_file.is_file() else None
+    if config:
+        session = config["policy_metadata"]["trace_session"]
+        task = config["task_language"]
+        warmups = config["warmup_trace_paths_relative_to_trace"]
+        check(len(warmups)==2, "expected two isolated warmups")
+        for j,path in enumerate(warmups,1):
+            model_record(folder,path,session,j,task)
     chunks = []
     for i,r in enumerate(req):
         n = int(r["capture_count"])
@@ -41,6 +72,15 @@ def audit(folder, p, limit):
             check(hashlib.sha256((folder/r[pathkey]).read_bytes()).hexdigest()==r[hashkey], "artifact checksum")
         with np.load(folder/r["chunk"], allow_pickle=False) as z:
             chunks.append((z["raw"],z["canonical"]))
+        if config:
+            rec, raw, canonical = model_record(folder,r["model_trace"],session,i+3,task)
+            check(np.array_equal(raw,chunks[-1][0]) and np.array_equal(canonical,chunks[-1][1]),
+                  "server outputs differ from saved chunk")
+            with np.load(folder/r["snapshot"],allow_pickle=False) as snap:
+                hashes = {k:hashlib.sha256(snap[k].tobytes()).hexdigest() for k in snap}
+            check(rec["obs_hash"] == hashes, "model request differs from saved observation")
+        elif r["model_trace"] != "scripted":
+            raise ValueError("missing model episode configuration")
         used = min(8, max(0, len(acts)-8*i))
         check(int(r["used"]) == used and int(r["unused"]) == 8-used, "terminal remainder")
         if used:
@@ -77,6 +117,11 @@ def audit(folder, p, limit):
     close(ep["unrealized_rtt_after_terminal_sec"],tail)
     close(ep["hidden_rtt_before_terminal_sec"],total-waits-tail)
     check(len(acts)==limit or ep["success"]=="True","premature end")
+    close(ep["physics_elapsed_sec"],len(acts)*DT)
+    close(ep["policy_actions"],len(acts))
+    check(acts[-1]["success"]==ep["success"] and not any(a["success"]=="True" for a in acts[:-1]),
+          "terminal success inconsistent")
+    check(sum(e["event"]=="stall_begin" for e in events) == int(ep["stall_count"]), "stall count")
     return dict(passed=True, actions=len(acts), requests=len(req), max_actions=limit,
                 audit_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
 

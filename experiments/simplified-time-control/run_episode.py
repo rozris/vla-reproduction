@@ -11,12 +11,10 @@ import numpy as np
 from beyond_eval.environment import create_libero_env
 from beyond_eval.serving.client import RemoteInferenceWorker
 from beyond_eval.serving.protocol import RAW_KEYS
-from libero.libero import benchmark
 
 from audit import record_audit
 from evaluate import evaluate, json_file
 from model_trace import array_hash
-from physics import Physics, digest, stabilize
 
 MODEL = "moojink/openvla-7b-oft-finetuned-libero-spatial"
 REV = "6d0231af0e48c5985f1ff86908f4674b84bc049b"
@@ -55,6 +53,8 @@ class ModelClient:
 
 
 def main(args):
+    from libero.libero import benchmark
+    from physics import Physics, digest, stabilize
     suite = benchmark.get_benchmark_dict()["libero_spatial"]()
     state = suite.get_task_init_states(args.task)[args.trial]
     env, task = create_libero_env(suite.get_task(args.task), resolution=256)
@@ -75,7 +75,7 @@ def main(args):
                       env_seed=0, seed=7, control_ms=50, model_ms=2, stabilization_ms=500,
                       warmup_trace_paths_relative_to_trace=warmup, initial_state_sha=digest(state),
                       start_state=physics.telemetry(), start_integration_sha=digest(origin),
-                      policy_metadata=client.md, config_source="../plan.json"))
+                      policy_metadata=client.md, task_language=task, config_source="../../plan.json"))
             video = None
             def frame(world, _, pt, vt):
                 camera = world.capture()["agentview_image"]
