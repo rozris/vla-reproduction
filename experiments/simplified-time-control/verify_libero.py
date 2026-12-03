@@ -2,6 +2,8 @@
 import argparse
 import csv
 import json
+import hashlib
+from importlib.metadata import version
 import mujoco
 from pathlib import Path
 
@@ -22,8 +24,11 @@ def run(out, task_id=0, resolution=256):
     out.mkdir(exist_ok=False, parents=True)
     baseline = None
     results = []
-    for index, (p, latency, dense) in enumerate(((0, 0, False), (10, 125, False),
-                                                 (25, 250, False), (50, 237, False), (50, 237, True))):
+    # Change one factor at a time. The last pair differs only in extra captures.
+    cases = [(p, 0, False) for p in (0, 10, 25, 50)]
+    cases += [(50, r, False) for r in (125, 250, 237)]
+    cases.append((50, 237, True))
+    for index, (p, latency, dense) in enumerate(cases):
         env, _ = create_libero_env(task, resolution=resolution)
         try:
             # The official factory seeds the env after constructing it.
@@ -77,7 +82,10 @@ def run(out, task_id=0, resolution=256):
         finally:
             env.close()
     json_file(out / "libero_acceptance.json", dict(task=task_id, trial=0, resolution=resolution,
-              initial_state_sha256=digest(state), comparisons=results, passed=True))
+              initial_state_sha256=digest(state), comparisons=results, passed=True,
+              packages={p:version(p) for p in ("robosuite","mujoco","numpy","torch")},
+              sources={name:hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
+                       for name in ("physics.py","evaluate.py","audit.py","verify_libero.py")}))
     return results
 
 

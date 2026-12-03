@@ -39,9 +39,13 @@ class ModelClient:
         start = perf_counter()
         prediction = self.worker.submit(obs, task, start).result(timeout=180)
         measured = perf_counter()-start
+        receipt = json.loads(self.worker.connection.recv(timeout=180))
+        if receipt.get("trace_complete") != prediction.request_id:
+            raise RuntimeError(f"model trace failed: {receipt}")
         file = self.session/f"{prediction.request_id:05d}.json"
         record = json.loads(file.read_text())
         if (record["request_id"] != prediction.request_id or record["task"] != task
+                or record["sha256"] != receipt["sha256"]
                 or record["session"] != self.md["trace_session"]
                 or record["obs_hash"] != {k: array_hash(obs[k]) for k in RAW_KEYS}):
             raise RuntimeError("server observed different snapshot or request")
@@ -52,7 +56,7 @@ class ModelClient:
         return raw, prediction.actions, measured, os.path.relpath(file,self.output/"trace")
 
 
-def main(args):
+def main(args, *, fixture=False):
     from libero.libero import benchmark
     from physics import Physics, digest, stabilize
     suite = benchmark.get_benchmark_dict()["libero_spatial"]()
@@ -65,6 +69,12 @@ def main(args):
             raise ValueError("environment horizon cannot accommodate 220 actions")
         client = ModelClient(args)
         try:
+            if bool(client.md.get("synthetic_fixture")) != fixture:
+                raise ValueError("unexpected policy type")
+            if not fixture:
+                startup = json.loads((args.server/"policy_metadata.json").read_text())
+                if client.md["server_instance"] != startup["server_instance"]:
+                    raise ValueError("connected to another model process")
             origin = physics.integration()
             warmup = [client.predict(obs,task)[-1] for _ in range(2)]
             if not np.array_equal(physics.integration(), origin):

@@ -78,13 +78,16 @@ def serve_recorded(backend, metadata, root, host, port):
                     inputs, signature, raw, canonical = recorded_prediction(backend, obs, rec["task"])
                     backend.synchronize()
                     taken = (perf_counter()-start)*1000
-                # The shared disk write is part of the measured diagnostic RTT.
+                # First response completes inference. A separate receipt makes the
+                # trace durable/visible before the next sequential request.
+                connection.send(pack(actions=canonical, server_inference_ms=np.asarray(taken),
+                                     request_id=np.asarray(rid)))
+                io_start = perf_counter()
                 target = folder / f"{rid:05d}.npz"
                 sha = save_arrays(target, {**inputs, "raw": raw, "canonical": canonical})
                 json_file(target.with_suffix(".json"), dict(request_id=rid, session=session, signature=signature,
-                          server_inference_ms=taken, task=rec["task"], sha256=sha, obs_hash={k: array_hash(v) for k, v in obs.items()}))
-                connection.send(pack(actions=canonical, server_inference_ms=np.asarray(taken),
-                                     request_id=np.asarray(rid)))
+                          trace_npz_write_hash_sec=perf_counter()-io_start, server_inference_ms=taken, task=rec["task"], sha256=sha, obs_hash={k: array_hash(v) for k, v in obs.items()}))
+                connection.send(json.dumps({"trace_complete": rid, "sha256": sha}))
             except Exception as exc:
                 connection.send(json.dumps({"error": str(exc)}))
                 connection.close(code=1011, reason="trace or inference failed")

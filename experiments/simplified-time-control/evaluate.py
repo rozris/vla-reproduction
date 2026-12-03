@@ -169,6 +169,9 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
                        successful_task_time_sum_sec=physical+r_sum if success else None,
                        successful_elapsed_virtual_sec=s if success else None,
                        successful_physics_sec=physical if success else None, stall_count=stalls,
+                       mean_measured_rtt_sec=float(np.mean([r["measured_rtt_s"] for r in requests])),
+                       mean_physical_staleness_sec=float(np.mean([a["physical_staleness_s"] for a in actions])),
+                       mean_virtual_staleness_sec=float(np.mean([a["virtual_staleness_s"] for a in actions])),
                        host_wall_sec=perf_counter()-wall)
         csv_file(folder / "episodes.csv", [summary])
         return summary

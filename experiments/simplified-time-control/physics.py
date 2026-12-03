@@ -1,5 +1,4 @@
 """LIBERO-Spatial / robosuite 1.4.1 endpoint observation on isolated MjData."""
-from contextlib import contextmanager
 from hashlib import sha256
 from importlib.metadata import version
 

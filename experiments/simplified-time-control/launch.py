@@ -7,7 +7,6 @@ import json
 import math
 import os
 from pathlib import Path
-import signal
 import socket
 import subprocess
 import sys
@@ -109,6 +108,16 @@ def execute(args, config):
     manifest = base/"h100-state/spatial-checkpoint-01.json"
     if sha(manifest) != MANIFEST:
         raise ValueError("checkpoint manifest mismatch")
+    if config["phase"]=="study":
+        from summarize import summarize
+        if args.smoke_run is None:
+            raise ValueError("study execution requires --smoke-run with 8 reviewed episodes")
+        smoke = json.loads((args.smoke_run/"plan.json").read_text())
+        same = ("schema","git_commit","scripts","tasks","overlaps","rtt_mode","fixed_ms","manifest_sha256")
+        if (smoke.get("phase")!="smoke" or smoke.get("episodes")!=8
+                or any(smoke.get(key)!=config[key] for key in same)
+                or not summarize(args.smoke_run)["complete"]):
+            raise ValueError("smoke run incomplete or conditions differ")
     if args.resume:
         if json.loads((root/"plan.json").read_text()) != config:
             raise ValueError("resume plan differs")
@@ -185,6 +194,7 @@ if __name__ == "__main__":
     parser.add_argument("--execute",action="store_true")
     parser.add_argument("--gpu-authorized",action="store_true")
     parser.add_argument("--resume",action="store_true")
+    parser.add_argument("--smoke-run",type=Path,help="matched, reviewed smoke run for study execution")
     args = parser.parse_args()
     config = plan(args)
     print(json.dumps(config,indent=2),flush=True)
