@@ -1,0 +1,33 @@
+"""Require exactly the suite-specific smoke grid and re-audit the saved evidence."""
+import json
+from pathlib import Path
+import sys
+
+from audit import audit
+from contract import design,marker,read
+
+
+def validate_smoke(root, study):
+    smoke=read(root/"plan.json")
+    for key in ("schema","git_commit","scripts","manifest_sha256","suite","policy_action_budget","checkpoint_revision",
+                "model_id","rtt_mode","precision","seed","gpu","chunk","stall","integrator_ms","physics_ms","compile"):
+        if smoke[key]!=study[key]:
+            raise ValueError(f"smoke contract mismatch: {key}")
+    tasks,trials,ps,policies,video=design(study["suite"],"smoke")
+    if [smoke[k] for k in ("phase","tasks","trials","overlaps","policies","video","episodes")]!=[
+        "smoke",tasks,trials,ps,policies,video,len(tasks)*trials*len(ps)*len(policies)]:
+        raise ValueError("incorrect smoke coverage")
+    for t in tasks:
+        for i in range(trials):
+            for p in ps:
+                for policy in policies:
+                    name=marker(t,i,p,policy)
+                    folder=root/read(root/(name+".json"))["episode"]
+                    cfg=read(folder/"configuration.json")
+                    if folder.name!=name or [cfg["task_id"],cfg["trial"],cfg["policy"]]!=[t,i,policy]:
+                        raise ValueError("wrong smoke marker")
+                    audit(folder/"trace",p,smoke["policy_action_budget"])
+
+
+if __name__=="__main__":
+    validate_smoke(Path(sys.argv[1]),json.load(sys.stdin))
