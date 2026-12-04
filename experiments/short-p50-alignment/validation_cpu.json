@@ -1,0 +1,222 @@
+{
+  "evaluator_commit": "5542769c0b1f1cd651ddde1ccf36e3a1b2b0c72e",
+  "study_gate_commit": "45d9c44ea8d95c879feb96dda9a84035f250400b",
+  "baseline_commit": "ded5a498b6af7ed53a8fa80c3b50b0389564db74",
+  "compute": "CPU only, real LIBERO; scripted policy",
+  "python": "3.10.22",
+  "packages": {
+    "numpy": "1.26.4",
+    "mujoco": "3.3.2",
+    "robosuite": "1.4.1",
+    "torch": "2.2.0+cpu",
+    "websockets": "15.0.1"
+  },
+  "libero": [
+    {
+      "suite": "libero_goal",
+      "task": 0,
+      "trial": 0,
+      "cases": 8,
+      "boundaries": 24,
+      "internal_ticks": 3200,
+      "actions": 128,
+      "max_abs": {
+        "agentview_image": 0.0,
+        "robot0_eye_in_hand_image": 0.0,
+        "robot0_eef_pos": 0.0,
+        "robot0_eef_quat": 0.0,
+        "robot0_gripper_qpos": 0.0
+      },
+      "trajectory_sha256": "09ffccd0d93c97c6ab55ec47f9238cd6012df03a4c23261fe8d8a8b356b5948d",
+      "movement_m": 0.04653740699610233,
+      "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)"
+    },
+    {
+      "suite": "libero_goal",
+      "task": 6,
+      "trial": 0,
+      "cases": 8,
+      "boundaries": 24,
+      "internal_ticks": 3200,
+      "actions": 128,
+      "max_abs": {
+        "agentview_image": 0.0,
+        "robot0_eye_in_hand_image": 0.0,
+        "robot0_eef_pos": 0.0,
+        "robot0_eef_quat": 0.0,
+        "robot0_gripper_qpos": 0.0
+      },
+      "trajectory_sha256": "0c90ce3a2ad1ef1b2fd31103788c1808774ae0d188a06ab74a77d304493368c1",
+      "movement_m": 0.04357136360722456,
+      "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)"
+    },
+    {
+      "suite": "libero_object",
+      "task": 0,
+      "trial": 0,
+      "cases": 8,
+      "boundaries": 24,
+      "internal_ticks": 3200,
+      "actions": 128,
+      "max_abs": {
+        "agentview_image": 0.0,
+        "robot0_eye_in_hand_image": 0.0,
+        "robot0_eef_pos": 0.0,
+        "robot0_eef_quat": 0.0,
+        "robot0_gripper_qpos": 0.0
+      },
+      "trajectory_sha256": "8d426a8a8d3a20a6ba91e5a9d7e486477878464260b33261c73f74d0fb6cef15",
+      "movement_m": 0.04503913682928756,
+      "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)"
+    },
+    {
+      "suite": "libero_object",
+      "task": 6,
+      "trial": 0,
+      "cases": 8,
+      "boundaries": 24,
+      "internal_ticks": 3200,
+      "actions": 128,
+      "max_abs": {
+        "agentview_image": 0.0,
+        "robot0_eye_in_hand_image": 0.0,
+        "robot0_eef_pos": 0.0,
+        "robot0_eef_quat": 0.0,
+        "robot0_gripper_qpos": 0.0
+      },
+      "trajectory_sha256": "a94371319ce147719d59e98c5b4f57027545f64ceef152fed6987c44315265ed",
+      "movement_m": 0.04507889746765463,
+      "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)"
+    }
+  ],
+  "sensor_check_source_sha256": {
+    "physics.py": "97a71232270b8176595ee60e4d63c1710bb4490afc3643c59b378ecbbccee4a1",
+    "evaluate.py": "2c151041131cbd66ed36c31168bc60d9245805f91cf80e3b0b628e0f716a6285",
+    "audit.py": "89dcfd4fc7ca7b790a1b1eff563f6691676e4f2a6477ef1f9375a69cff489545",
+    "verify_libero.py": "1fa917c6ce54444f95a68b59386f8e16ad6956cceb54bdfcee8fb69796e01fe5"
+  },
+  "paired": [
+    {
+      "passed": true,
+      "task": 0,
+      "first_actions": 8,
+      "fifo_ninth_request_and_index": [
+        2,
+        1
+      ],
+      "tail_ninth_request_and_index": [
+        2,
+        5
+      ]
+    },
+    {
+      "passed": true,
+      "task": 6,
+      "first_actions": 8,
+      "fifo_ninth_request_and_index": [
+        2,
+        1
+      ],
+      "tail_ninth_request_and_index": [
+        2,
+        5
+      ]
+    }
+  ],
+  "unittest": {
+    "unit": 11,
+    "unit-gate": 12,
+    "baseline": 12
+  },
+  "dry_run": [
+    {
+      "suite": "libero_goal",
+      "phase": "smoke",
+      "episodes": 4,
+      "overlaps": [
+        0,
+        50
+      ],
+      "policies": [
+        "fifo_full"
+      ],
+      "policy_action_budget": 300,
+      "video": true
+    },
+    {
+      "suite": "libero_goal",
+      "phase": "study",
+      "episodes": 100,
+      "overlaps": [
+        50
+      ],
+      "policies": [
+        "fifo_full"
+      ],
+      "policy_action_budget": 300,
+      "video": false
+    },
+    {
+      "suite": "libero_object",
+      "phase": "smoke",
+      "episodes": 4,
+      "overlaps": [
+        0,
+        50
+      ],
+      "policies": [
+        "fifo_full"
+      ],
+      "policy_action_budget": 280,
+      "video": true
+    },
+    {
+      "suite": "libero_object",
+      "phase": "study",
+      "episodes": 100,
+      "overlaps": [
+        50
+      ],
+      "policies": [
+        "fifo_full"
+      ],
+      "policy_action_budget": 280,
+      "video": false
+    },
+    {
+      "suite": "libero_spatial",
+      "phase": "smoke",
+      "episodes": 4,
+      "overlaps": [
+        50
+      ],
+      "policies": [
+        "fifo_full",
+        "aligned_tail"
+      ],
+      "policy_action_budget": 220,
+      "video": true
+    },
+    {
+      "suite": "libero_spatial",
+      "phase": "study",
+      "episodes": 20,
+      "overlaps": [
+        50
+      ],
+      "policies": [
+        "aligned_tail"
+      ],
+      "policy_action_budget": 220,
+      "video": true
+    }
+  ],
+  "storage_estimate_from_cpu_fixture_gib": {
+    "fixture-episode": {
+      "libero_object": 2.915184233676303,
+      "libero_goal": 3.0759239399975,
+      "libero_spatial": 0.8565125800669193
+    }
+  },
+  "lab_h100_measured": false
+}
