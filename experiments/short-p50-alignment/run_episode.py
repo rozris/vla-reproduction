@@ -88,7 +88,7 @@ def main(args, *, fixture=False):
             json_file(
                 args.output / "configuration.json",
                 dict(
-                    schema=SCHEMA, policy="fifo_full",
+                    schema=SCHEMA, policy=args.policy,
                     task_id=args.task,
                     trial=args.trial,
                     suite=suite_name,
@@ -151,7 +151,7 @@ def main(args, *, fixture=False):
                     p=args.p,
                     mode=args.mode,
                     fixed_ms=args.fixed_ms,
-                    frame=frame if video else None, suite=suite_name, limit=limit,
+                    frame=frame if video else None, suite=suite_name, limit=limit, policy=args.policy,
                 )
             finally:
                 if video:
@@ -177,7 +177,7 @@ if __name__ == "__main__":
     parser.add_argument("--fixed-ms", type=float)
     parser.add_argument("--video", action="store_true")
     parser.add_argument("--plan",type=Path,required=True)
-    parser.add_argument("--policy",choices=["fifo_full"],required=True)
+    parser.add_argument("--policy",choices=["fifo_full","aligned_tail"],required=True)
     args = parser.parse_args()
     args.config=read(args.plan)
     if args.policy not in args.config["policies"]:

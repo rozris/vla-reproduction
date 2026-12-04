@@ -17,9 +17,11 @@ def validate_smoke(root, study):
     if [smoke[k] for k in ("phase","tasks","trials","overlaps","policies","video","episodes")]!=[
         "smoke",tasks,trials,ps,policies,video,len(tasks)*trials*len(ps)*len(policies)]:
         raise ValueError("incorrect smoke coverage")
+    from prefix import compare_prefix
     for t in tasks:
         for i in range(trials):
             for p in ps:
+                matched=[]
                 for policy in policies:
                     name=marker(t,i,p,policy)
                     folder=root/read(root/(name+".json"))["episode"]
@@ -27,6 +29,9 @@ def validate_smoke(root, study):
                     if folder.name!=name or [cfg["task_id"],cfg["trial"],cfg["policy"]]!=[t,i,policy]:
                         raise ValueError("wrong smoke marker")
                     audit(folder/"trace",p,smoke["policy_action_budget"])
+                    matched.append(folder)
+                if len(matched)==2 and compare_prefix(*matched)!=8:
+                    raise ValueError("alignment smoke did not exercise the eight-action prefix")
 
 
 if __name__=="__main__":

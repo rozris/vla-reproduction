@@ -78,6 +78,8 @@ def marker(task,trial,p,policy):
 
 
 def design(suite, phase):
+    if suite=="libero_spatial" and phase in ("smoke","study"):
+        return [0,6], (1 if phase=="smoke" else 10), [50], (["fifo_full","aligned_tail"] if phase=="smoke" else ["aligned_tail"]), True
     if suite not in ("libero_object","libero_goal") or phase not in ("smoke","study"):
         raise ValueError("suite experiment requires Object or Goal smoke/study")
     if phase=="smoke":

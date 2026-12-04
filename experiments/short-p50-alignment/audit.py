@@ -98,6 +98,14 @@ def audit(folder, p, limit):
         check(len(warmups) == 2, "expected two isolated warmups")
         for j, path in enumerate(warmups, 1):
             model_record(folder, path, session, j, task)
+    policy = ep["policy"]
+    aligned = policy=="aligned_tail"
+    check(policy in ("aligned_tail","fifo_full") and (not aligned or p==50),"invalid policy")
+    if config:
+        check(policy==config["policy"],"policy/config mismatch")
+    n_actions=len(acts)
+    expected_captures=[0]+list(range(THRESHOLD[p],n_actions,4 if aligned else 8))
+    check(len(req)==len(expected_captures),"missing or excess requests")
     chunks = []
     for i, r in enumerate(req):
 
@@ -121,7 +129,7 @@ def audit(folder, p, limit):
                 close(times[0], r[column])
         n = int(r["capture_count"])
         check(
-            int(r["request_id"]) == i + 1 and n == (0 if i == 0 else (i - 1) * 8 + THRESHOLD[p]),
+            int(r["request_id"]) == i + 1 and n == expected_captures[i],
             "request boundary",
         )
         close(r["request_virtual_s"], acts[n - 1]["end_s"] if n else 0)
@@ -148,20 +156,43 @@ def audit(folder, p, limit):
             check(rec["obs_hash"] == hashes, "model request differs from saved observation")
         elif r["model_trace"] != "scripted":
             raise ValueError("missing model episode configuration")
-        used = min(8, max(0, len(acts) - 8 * i))
-        check(int(r["used"]) == used and int(r["unused"]) == 8 - used, "terminal remainder")
+        offset=4 if aligned and i else 0
+        first=8+(i-1)*4 if offset else 8*i
+        used=min(8-offset,max(0,n_actions-first))
+        skip=offset if used else 0
+        discarded=list(range(1,skip+1))
+        remainder=list(range(skip+used+1,9))
+        check(int(r["used"])==used and int(r["alignment_skipped"])==skip and
+              int(r["unused"])==int(r["terminal_unused"])==len(remainder),"action accounting")
+        check(json.loads(r["skipped_indices"])==discarded and
+              json.loads(r["terminal_unused_indices"])==remainder,"chunk disposition")
+        check(r["unused_reason"]==(ep["termination_reason"] if remainder else "") and
+              r["skip_reason"]==("four_actions_since_capture" if skip else ""),"disposition reason")
+        check(int(r["planned_first_index"])==1+offset and int(r["planned_last_index"])==8
+              and r["policy"]==policy,"planned indices")
         if used:
-            start = max(float(r["ready_virtual_s"]), float(acts[8 * i - 1]["end_s"]) if i else 0)
-            close(r["first_apply_s"], start)
-            close(r["install_s"], start)
+            start=max(float(r["ready_virtual_s"]),float(acts[first-1]["end_s"]) if i else 0)
+            close(r["first_apply_s"],start)
+            close(r["install_s"],start)
+        else:
+            check(not r["first_apply_s"] and not r["install_s"],"terminal pending installed")
+        if aligned and i:
+            check(int(r["remaining_in_source"])==4,"wrong prefetch distance")
     waits = 0.0
     previous = 0.0
     for n, a in enumerate(acts):
-        rid, index = divmod(n, 8)
+        if aligned and n>=8:
+            rid,ordinal=divmod(n-8,4)
+            rid+=1
+            index=ordinal+4
+        else:
+            rid,index=divmod(n,8)
+            ordinal=index
+        check(int(a["completed"])==n+1 and int(a["applied_ordinal"])==ordinal+1,"action ordinal")
         check(int(a["request_id"]) == rid + 1 and int(a["action_index"]) == index + 1, "FIFO")
         r = req[rid]
         start, end = float(a["start_s"]), float(a["end_s"])
-        close(start, float(r["first_apply_s"]) + index * DT)
+        close(start, float(r["first_apply_s"]) + ordinal * DT)
         close(end - start, DT)
         close(a["physics_start_s"], n * DT)
         close(a["physics_end_s"], (n + 1) * DT)
@@ -201,6 +232,35 @@ def audit(folder, p, limit):
         "terminal success inconsistent",
     )
     check(sum(e["event"] == "stall_begin" for e in events) == int(ep["stall_count"]), "stall count")
+    check(int(ep["install_count"])==sum(bool(r["install_s"]) for r in req) and
+          int(ep["issued_requests"])==len(req),"install/request counts")
+    check(int(ep["alignment_skipped"])==sum(int(r["alignment_skipped"]) for r in req) and
+          int(ep["terminal_unused"])==8*len(req)-len(acts)-int(ep["alignment_skipped"]),"episode disposition")
+    if aligned:
+        check(all(float(r["virtual_rtt_s"])==0 for r in req) and not starts,"aligned clock")
+        # Compare the full causal order independently, including all tied timestamps.
+        expected=[("evaluation_start",None)]
+        def request_events(rid,pending):
+            expected.extend((kind,rid) for kind in ("snapshot","request","ready"))
+            if pending:
+                expected.append(("pending",rid))
+        request_events(1,False)
+        expected.append(("install",1))
+        for n,a in enumerate(acts):
+            rid=int(a["request_id"])
+            if n==4:
+                request_events(2,True)
+            if n>=8 and n%4==0:
+                expected.extend([("install",rid),("alignment_skip",rid)])
+                request_events(rid+1,True)
+            expected.extend([("action_begin",rid),("action_end",None)])
+        expected.append(("terminal",None))
+        check([(v["event"],v.get("request_id")) for v in events]==expected,"aligned event sequence")
+        for e in events:
+            if e["event"]=="alignment_skip":
+                check(e["indices"]==[1,2,3,4],"skip event indices")
+                close(e["physics_s"],int(e["completed"])*DT)
+                close(e["virtual_s"],float(req[e["request_id"]-1]["install_s"]))
     if config:
         check(all(float(r["virtual_rtt_s"])==0 for r in req) and waits<2e-7,"nonzero RTT or wait")
         check(ep["termination_reason"]==("success" if ep["success"]=="True" else "policy_budget"),"termination reason")

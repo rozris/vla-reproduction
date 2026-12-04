@@ -36,8 +36,11 @@ def save_arrays(path, values):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=220, frame=None, suite="libero_spatial"):
+def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=220, frame=None, suite="libero_spatial", policy="fifo_full"):
     """predict(obs, request_id) returns (raw, canonical, measured_sec, model_trace)."""
+    aligned=policy=="aligned_tail"
+    if policy not in ("fifo_full","aligned_tail") or (aligned and (suite!="libero_spatial" or p!=50 or mode!="zero")):
+        raise ValueError("aligned_tail requires Spatial p50 zero RTT")
     if p not in THRESHOLD or not 1 <= limit <= BUDGET[suite] or mode not in ("zero", "fixed", "measured"):
         raise ValueError("unsupported experiment condition")
     if (mode == "fixed") != (fixed_ms is not None):
@@ -88,7 +91,7 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
             chunk_sha256=chunk_hash,
             source_chunk=active["row"]["request_id"] if active else None,
             completed_in_source=active["row"]["used"] if active else 0,
-            remaining_in_source=8 - active["row"]["used"] if active else 0,
+            remaining_in_source=active["row"]["unused"] if active else 0,
             capture_count=len(actions),
             capture_physics_s=capture_p,
             capture_virtual_s=s,
@@ -99,7 +102,10 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
             virtual_rtt_s=latency,
             install_s=None,
             first_apply_s=None,
-            used=0,
+            planned_first_index=5 if aligned and rid>1 else 1,
+            planned_last_index=8,
+            alignment_skipped=0, skipped_indices="[]", skip_reason="",
+            policy=policy, used=0,
             unused=8,
         )
         requests.append(rec)
@@ -109,7 +115,7 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
         if chunk and not chunk["marked"] and chunk["row"]["ready_virtual_s"] <= through + EPS:
             row = chunk["row"]
             event("ready", row["ready_virtual_s"], request_id=row["request_id"])
-            if active and active["row"]["used"] < 8:
+            if active and active["row"]["unused"] > 0:
                 event("pending", row["ready_virtual_s"], request_id=row["request_id"])
             chunk["marked"] = True
 
@@ -117,7 +123,7 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
         event("evaluation_start", s, physics_s=physics.elapsed())
         pending = issue()
         while len(actions) < limit:
-            if active is None or active["row"]["used"] == 8:
+            if active is None or active["row"]["unused"] == 0:
                 row = pending["row"]
                 wait = row["ready_virtual_s"] - s
                 if wait > EPS:
@@ -134,9 +140,16 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
                 active, pending = pending, None
                 row["install_s"] = s
                 event("install", s, request_id=row["request_id"])
+                if row["planned_first_index"]==5:
+                    row.update(alignment_skipped=4,unused=4,skipped_indices="[1,2,3,4]",
+                               skip_reason="four_actions_since_capture")
+                    event("alignment_skip",s,request_id=row["request_id"],indices=[1,2,3,4],
+                          completed=len(actions),physics_s=physics.elapsed())
+                    pending=issue()
+                    mark_ready(pending,s)
             row = active["row"]
-            i = row["used"]
-            if i == 0:
+            i = row["alignment_skipped"]+row["used"]
+            if row["used"] == 0:
                 row["first_apply_s"] = s
             applied = active["values"][i].copy()
             p0 = physics.elapsed()
@@ -150,7 +163,7 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
             actions.append(
                 dict(
                     request_id=row["request_id"],
-                    action_index=i + 1,
+                    action_index=i + 1, applied_ordinal=row["used"]+1,
                     completed=len(actions) + 1,
                     start_s=s,
                     end_s=end,
@@ -176,7 +189,7 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
                 frame(physics, len(actions), p1, s)
             if success or len(actions) == limit:
                 break
-            if row["used"] == THRESHOLD[p]:
+            if row["alignment_skipped"]==0 and row["used"] == THRESHOLD[p]:
                 if pending is not None:
                     raise RuntimeError("duplicate request")
                 pending = issue()
@@ -192,12 +205,20 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
         ):
             raise RuntimeError("episode timing conservation failed")
         reason = "success" if success else "policy_budget"
+        for r in requests:
+            first_unconsumed=r["alignment_skipped"]+r["used"]+1
+            r["terminal_unused_indices"]=json.dumps(list(range(first_unconsumed,9)))
+            r["terminal_unused"]=r["unused"]
+            r["unused_reason"]=reason if r["unused"] else ""
         event("terminal", s, reason=reason)
         summary = dict(
             success=success,
             valid=True,
             termination_reason=reason,
-            policy_actions=len(actions),
+            policy_actions=len(actions),policy=policy,
+            issued_requests=len(requests),install_count=sum(r["install_s"] is not None for r in requests),
+            alignment_skipped=sum(r["alignment_skipped"] for r in requests),
+            terminal_unused=sum(r["unused"] for r in requests),
             physics_elapsed_sec=physical,
             elapsed_virtual_sec=s,
             exposed_wait_sec=waited,
