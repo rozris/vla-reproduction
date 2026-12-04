@@ -1,4 +1,4 @@
-"""Plan or supervise the single-GPU Spatial simplified-time study."""
+"""Plan or supervise the single-GPU native50 short-task study."""
 
 import argparse
 from contextlib import contextmanager
@@ -6,7 +6,17 @@ import fcntl
 import hashlib
 import json
 import re
-from contract import BUDGET, SCHEMA, SPATIAL_SHA, REV, model_id, verify_manifest, design, marker as episode_name, BASELINE
+from contract import (
+    completed_folder,
+    BUDGET,
+    SCHEMA,
+    SPATIAL_SHA,
+    REV,
+    model_id,
+    verify_manifest,
+    design,
+    marker as episode_name,
+)
 import os
 from pathlib import Path
 import socket
@@ -18,7 +28,6 @@ import uuid
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 PORT = 8765
-MANIFEST = "2ca38e6a23c4e883334e8dcc1642e54c603b9668831b110b83f3114817b0becd"
 
 
 def write(path, obj):
@@ -31,15 +40,17 @@ def sha(path):
 
 
 def plan(args):
-    tasks,trials,overlaps,policies,video=design(args.suite,args.phase)
+    tasks, trials, overlaps, policies, video = design(args.suite, args.phase)
     manifest_sha = args.manifest_sha256
-    if args.suite=="libero_spatial":
-        if manifest_sha not in (None,SPATIAL_SHA):
+    if args.suite == "libero_spatial":
+        if manifest_sha not in (None, SPATIAL_SHA):
             raise ValueError("Spatial manifest is fixed")
-        manifest_sha=SPATIAL_SHA
-    if manifest_sha is not None and not re.fullmatch(r"[0-9a-f]{64}",manifest_sha):
+        manifest_sha = SPATIAL_SHA
+    if manifest_sha is not None and not re.fullmatch(r"[0-9a-f]{64}", manifest_sha):
         raise ValueError("invalid expected manifest SHA256")
-    manifest=args.manifest or args.base/"h100-state"/(args.suite.removeprefix("libero_")+"-checkpoint-01.json")
+    manifest = args.manifest or args.base / "h100-state" / (
+        args.suite.removeprefix("libero_") + "-checkpoint-01.json"
+    )
     return dict(
         schema=SCHEMA,
         git_commit=subprocess.check_output(
@@ -50,12 +61,16 @@ def plan(args):
         phase=args.phase,
         rtt_mode=args.mode,
         fixed_ms=args.fixed_ms,
-        tasks=tasks, policies=policies,
+        tasks=tasks,
+        policies=policies,
         trials=trials,
         overlaps=overlaps,
-        episodes=len(tasks)*trials*len(overlaps)*len(policies),
+        episodes=len(tasks) * trials * len(overlaps) * len(policies),
         video=video,
-        manifest_sha256=manifest_sha, manifest=str(manifest.resolve()), checkpoint_revision=REV[args.suite], model_id=model_id(args.suite),
+        manifest_sha256=manifest_sha,
+        manifest=str(manifest.resolve()),
+        checkpoint_revision=REV[args.suite],
+        model_id=model_id(args.suite),
         physics_ms=50,
         integrator_ms=2,
         policy_action_budget=BUDGET[args.suite],
@@ -139,12 +154,18 @@ def execute(args, config):
     root = args.output.resolve()
     manifest = Path(config["manifest"])
     verify_manifest(config)
-    simpy=base/".venv-libero-h100/bin/python"
-    if config["phase"]=="study":
+    simpy = base / ".venv-libero-h100/bin/python"
+    if config["phase"] == "study":
         if args.smoke_run is None:
             raise ValueError("--smoke-run required")
-        env=dict(os.environ, PYTHONPATH=str(REPO/"openvla-oft"))
-        subprocess.run([simpy,HERE/"gate.py",args.smoke_run], input=json.dumps(config),text=True,check=True,env=env)
+        env = dict(os.environ, PYTHONPATH=str(REPO / "openvla-oft"))
+        subprocess.run(
+            [simpy, HERE / "gate.py", args.smoke_run],
+            input=json.dumps(config),
+            text=True,
+            check=True,
+            env=env,
+        )
     if args.resume:
         if json.loads((root / "plan.json").read_text()) != config:
             raise ValueError("resume plan differs")
@@ -171,7 +192,9 @@ def execute(args, config):
                 [
                     simpy,
                     HERE / "verify_libero.py",
-                    "--suite", config["suite"], "--task",
+                    "--suite",
+                    config["suite"],
+                    "--task",
                     str(task),
                     "--output",
                     run / f"verify-{task}",
@@ -185,13 +208,21 @@ def execute(args, config):
             for trial in range(config["trials"]):
                 for p in config["overlaps"]:
                     for policy in config["policies"]:
-                        name = episode_name(task,trial,p,policy)
+                        name = episode_name(task, trial, p, policy)
                         marker = root / (name + ".json")
                         if marker.exists():
                             # Re-audit the disk artifacts in the simulator environment.
-                            prior = root / json.loads(marker.read_text())["episode"]
+                            prior = completed_folder(root, name)
                             job(
-                                [simpy, HERE / "audit.py", prior / "trace", str(p), str(config["policy_action_budget"]), "--identity",name],
+                                [
+                                    simpy,
+                                    HERE / "audit.py",
+                                    prior / "trace",
+                                    str(p),
+                                    str(config["policy_action_budget"]),
+                                    "--identity",
+                                    name,
+                                ],
                                 simenv,
                                 run / (name + ".audit.log"),
                                 core,
@@ -208,7 +239,9 @@ def execute(args, config):
         srvdir = run / "model"
         command = [
             base / ".venv-oft-h100/bin/python",
-            HERE / "serve.py", "--plan",root/"plan.json",
+            HERE / "serve.py",
+            "--plan",
+            root / "plan.json",
             "--gpu-authorized",
             "--manifest",
             manifest,
@@ -230,7 +263,11 @@ def execute(args, config):
                 folder = run / name
                 command = [
                     simpy,
-                    HERE / "run_episode.py", "--plan",root/"plan.json","--policy",policy,
+                    HERE / "run_episode.py",
+                    "--plan",
+                    root / "plan.json",
+                    "--policy",
+                    policy,
                     "--server",
                     srvdir,
                     "--url",
@@ -266,8 +303,8 @@ if __name__ == "__main__":
     parser.add_argument("--phase", choices=("smoke", "study"), default="smoke")
     parser.add_argument("--mode", choices=("zero",), default="zero")
     parser.set_defaults(fixed_ms=None)
-    parser.add_argument("--suite",choices=BUDGET,required=True)
-    parser.add_argument("--manifest",type=Path)
+    parser.add_argument("--suite", choices=BUDGET, required=True)
+    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--gpu-authorized", action="store_true")

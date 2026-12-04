@@ -57,6 +57,7 @@ def run(out, task_id=0, resolution=256, suite_name="libero_spatial"):
                 phys,
                 fixed,
                 folder,
+                suite=suite_name,
                 p=p,
                 mode="fixed",
                 fixed_ms=latency,
@@ -110,7 +111,8 @@ def run(out, task_id=0, resolution=256, suite_name="libero_spatial"):
     json_file(
         out / "libero_acceptance.json",
         dict(
-            suite=suite_name, task=task_id,
+            suite=suite_name,
+            task=task_id,
             trial=0,
             resolution=resolution,
             initial_state_sha256=digest(state),
@@ -118,7 +120,11 @@ def run(out, task_id=0, resolution=256, suite_name="libero_spatial"):
             passed=True,
             packages={p: version(p) for p in ("robosuite", "mujoco", "numpy", "torch")},
             sources={
-                name: hashlib.sha256((BASELINE/name if name=="physics.py" else Path(__file__).with_name(name)).read_bytes()).hexdigest()
+                name: hashlib.sha256(
+                    (
+                        BASELINE / name if name == "physics.py" else Path(__file__).with_name(name)
+                    ).read_bytes()
+                ).hexdigest()
                 for name in ("physics.py", "evaluate.py", "audit.py", "verify_libero.py")
             },
         ),
@@ -131,6 +137,6 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--task", type=int, default=0)
     parser.add_argument("--resolution", type=int, default=256)
-    parser.add_argument("--suite", choices=BUDGET,required=True)
+    parser.add_argument("--suite", choices=BUDGET, required=True)
     args = parser.parse_args()
     run(args.output, args.task, args.resolution, args.suite)

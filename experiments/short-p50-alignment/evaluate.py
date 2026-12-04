@@ -36,12 +36,30 @@ def save_arrays(path, values):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=220, frame=None, suite="libero_spatial", policy="fifo_full"):
+def evaluate(
+    physics,
+    predict,
+    folder,
+    *,
+    p,
+    mode="zero",
+    fixed_ms=None,
+    limit=220,
+    frame=None,
+    suite="libero_spatial",
+    policy="fifo_full",
+):
     """predict(obs, request_id) returns (raw, canonical, measured_sec, model_trace)."""
-    aligned=policy=="aligned_tail"
-    if policy not in ("fifo_full","aligned_tail") or (aligned and (suite!="libero_spatial" or p!=50 or mode!="zero")):
+    aligned = policy == "aligned_tail"
+    if policy not in ("fifo_full", "aligned_tail") or (
+        aligned and (suite != "libero_spatial" or p != 50 or mode != "zero")
+    ):
         raise ValueError("aligned_tail requires Spatial p50 zero RTT")
-    if p not in THRESHOLD or not 1 <= limit <= BUDGET[suite] or mode not in ("zero", "fixed", "measured"):
+    if (
+        p not in THRESHOLD
+        or not 1 <= limit <= BUDGET[suite]
+        or mode not in ("zero", "fixed", "measured")
+    ):
         raise ValueError("unsupported experiment condition")
     if (mode == "fixed") != (fixed_ms is not None):
         raise ValueError("fixed_ms is required exclusively in fixed mode")
@@ -102,10 +120,13 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
             virtual_rtt_s=latency,
             install_s=None,
             first_apply_s=None,
-            planned_first_index=5 if aligned and rid>1 else 1,
+            planned_first_index=5 if aligned and rid > 1 else 1,
             planned_last_index=8,
-            alignment_skipped=0, skipped_indices="[]", skip_reason="",
-            policy=policy, used=0,
+            alignment_skipped=0,
+            skipped_indices="[]",
+            skip_reason="",
+            policy=policy,
+            used=0,
             unused=8,
         )
         requests.append(rec)
@@ -140,15 +161,25 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
                 active, pending = pending, None
                 row["install_s"] = s
                 event("install", s, request_id=row["request_id"])
-                if row["planned_first_index"]==5:
-                    row.update(alignment_skipped=4,unused=4,skipped_indices="[1,2,3,4]",
-                               skip_reason="four_actions_since_capture")
-                    event("alignment_skip",s,request_id=row["request_id"],indices=[1,2,3,4],
-                          completed=len(actions),physics_s=physics.elapsed())
-                    pending=issue()
-                    mark_ready(pending,s)
+                if row["planned_first_index"] == 5:
+                    row.update(
+                        alignment_skipped=4,
+                        unused=4,
+                        skipped_indices="[1,2,3,4]",
+                        skip_reason="four_actions_since_capture",
+                    )
+                    event(
+                        "alignment_skip",
+                        s,
+                        request_id=row["request_id"],
+                        indices=[1, 2, 3, 4],
+                        completed=len(actions),
+                        physics_s=physics.elapsed(),
+                    )
+                    pending = issue()
+                    mark_ready(pending, s)
             row = active["row"]
-            i = row["alignment_skipped"]+row["used"]
+            i = row["alignment_skipped"] + row["used"]
             if row["used"] == 0:
                 row["first_apply_s"] = s
             applied = active["values"][i].copy()
@@ -163,7 +194,8 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
             actions.append(
                 dict(
                     request_id=row["request_id"],
-                    action_index=i + 1, applied_ordinal=row["used"]+1,
+                    action_index=i + 1,
+                    applied_ordinal=row["used"] + 1,
                     completed=len(actions) + 1,
                     start_s=s,
                     end_s=end,
@@ -189,7 +221,7 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
                 frame(physics, len(actions), p1, s)
             if success or len(actions) == limit:
                 break
-            if row["alignment_skipped"]==0 and row["used"] == THRESHOLD[p]:
+            if row["alignment_skipped"] == 0 and row["used"] == THRESHOLD[p]:
                 if pending is not None:
                     raise RuntimeError("duplicate request")
                 pending = issue()
@@ -206,17 +238,19 @@ def evaluate(physics, predict, folder, *, p, mode="zero", fixed_ms=None, limit=2
             raise RuntimeError("episode timing conservation failed")
         reason = "success" if success else "policy_budget"
         for r in requests:
-            first_unconsumed=r["alignment_skipped"]+r["used"]+1
-            r["terminal_unused_indices"]=json.dumps(list(range(first_unconsumed,9)))
-            r["terminal_unused"]=r["unused"]
-            r["unused_reason"]=reason if r["unused"] else ""
+            first_unconsumed = r["alignment_skipped"] + r["used"] + 1
+            r["terminal_unused_indices"] = json.dumps(list(range(first_unconsumed, 9)))
+            r["terminal_unused"] = r["unused"]
+            r["unused_reason"] = reason if r["unused"] else ""
         event("terminal", s, reason=reason)
         summary = dict(
             success=success,
             valid=True,
             termination_reason=reason,
-            policy_actions=len(actions),policy=policy,
-            issued_requests=len(requests),install_count=sum(r["install_s"] is not None for r in requests),
+            policy_actions=len(actions),
+            policy=policy,
+            issued_requests=len(requests),
+            install_count=sum(r["install_s"] is not None for r in requests),
             alignment_skipped=sum(r["alignment_skipped"] for r in requests),
             terminal_unused=sum(r["unused"] for r in requests),
             physics_elapsed_sec=physical,

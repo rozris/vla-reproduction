@@ -1,4 +1,4 @@
-"""One reviewed Spatial trial. Launched under the GPU supervisor, in the sim venv."""
+"""One native50 short-task trial. Launched under the GPU supervisor, in the sim venv."""
 
 import argparse
 import json
@@ -18,13 +18,18 @@ from audit import record_audit
 from evaluate import evaluate, json_file
 from model_trace import array_hash
 
+
 class ModelClient:
     def __init__(self, args):
-        self.worker = RemoteInferenceWorker(args.url, "openvla_oft", args.config["suite"], timeout=180)
+        self.worker = RemoteInferenceWorker(
+            args.url, "openvla_oft", args.config["suite"], timeout=180
+        )
         self.md = self.worker.metadata
         try:
             check_metadata(self.md, args.config)
-            if self.md.get("trace_schema") != 1 or not re.fullmatch(r"[a-f0-9]{32}",self.md.get("trace_session","")):
+            if self.md.get("trace_schema") != 1 or not re.fullmatch(
+                r"[a-f0-9]{32}", self.md.get("trace_session", "")
+            ):
                 raise ValueError("unexpected model trace")
         except Exception:
             self.worker.close()
@@ -61,9 +66,14 @@ def main(args, *, fixture=False):
     from physics import Physics, digest, stabilize
 
     cfg = args.config
-    suite_name=cfg["suite"]
-    limit=BUDGET[suite_name]
-    if cfg["policy_action_budget"]!=limit or args.p not in cfg["overlaps"] or args.task not in cfg["tasks"] or not 0<=args.trial<cfg["trials"]:
+    suite_name = cfg["suite"]
+    limit = BUDGET[suite_name]
+    if (
+        cfg["policy_action_budget"] != limit
+        or args.p not in cfg["overlaps"]
+        or args.task not in cfg["tasks"]
+        or not 0 <= args.trial < cfg["trials"]
+    ):
         raise ValueError("episode arguments differ from plan")
     suite = benchmark.get_benchmark_dict()[suite_name]()
     state = suite.get_task_init_states(args.task)[args.trial]
@@ -88,7 +98,8 @@ def main(args, *, fixture=False):
             json_file(
                 args.output / "configuration.json",
                 dict(
-                    schema=SCHEMA, policy=args.policy,
+                    schema=SCHEMA,
+                    policy=args.policy,
                     task_id=args.task,
                     trial=args.trial,
                     suite=suite_name,
@@ -151,7 +162,10 @@ def main(args, *, fixture=False):
                     p=args.p,
                     mode=args.mode,
                     fixed_ms=args.fixed_ms,
-                    frame=frame if video else None, suite=suite_name, limit=limit, policy=args.policy,
+                    frame=frame if video else None,
+                    suite=suite_name,
+                    limit=limit,
+                    policy=args.policy,
                 )
             finally:
                 if video:
@@ -176,13 +190,13 @@ if __name__ == "__main__":
     parser.add_argument("--mode", required=True)
     parser.add_argument("--fixed-ms", type=float)
     parser.add_argument("--video", action="store_true")
-    parser.add_argument("--plan",type=Path,required=True)
-    parser.add_argument("--policy",choices=["fifo_full","aligned_tail"],required=True)
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--policy", choices=["fifo_full", "aligned_tail"], required=True)
     args = parser.parse_args()
-    args.config=read(args.plan)
+    args.config = read(args.plan)
     if args.policy not in args.config["policies"]:
         parser.error("policy differs from plan")
-    if args.mode!="zero" or args.fixed_ms is not None or args.video!=args.config["video"]:
+    if args.mode != "zero" or args.fixed_ms is not None or args.video != args.config["video"]:
         parser.error("short trials require zero RTT and planned video mode")
     args.output.mkdir(exist_ok=False)
     try:

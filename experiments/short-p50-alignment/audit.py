@@ -19,7 +19,8 @@ def read_csv(path):
 
 def model_record(folder, relative, session, remote_id, task):
     path = (folder / relative).resolve()
-    if path.parent.name != session or path.name != f"{remote_id:05d}.json":
+    expected = folder.parent.parent / "model" / "requests" / session
+    if path.parent != expected.resolve() or path.name != f"{remote_id:05d}.json":
         raise ValueError("wrong model session or wire request ID")
     rec = json.loads(path.read_text())
     payload = path.with_suffix(".npz")
@@ -43,24 +44,73 @@ def model_record(folder, relative, session, remote_id, task):
         return rec, data["raw"], data["canonical"]
 
 
-def validate_config(cfg,plan,p,limit):
-    suite=plan["suite"]
-    if (plan["schema"]!=SCHEMA or cfg["schema"]!=SCHEMA or cfg["suite"]!=suite
-        or cfg["policy_action_budget"]!=limit or limit!=BUDGET[suite] or plan["policy_action_budget"]!=limit
-        or cfg["overlap_pct"]!=p or p not in plan["overlaps"] or cfg["task_id"] not in plan["tasks"]
-        or cfg["policy"] not in plan["policies"] or not 0<=cfg["trial"]<plan["trials"]
-        or cfg["virtual_rtt_mode"]!="zero" or plan["rtt_mode"]!="zero" or cfg["fixed_rtt_ms"] is not None):
+def validate_config(cfg, plan, p, limit):
+    suite = plan["suite"]
+    if (
+        plan["schema"] != SCHEMA
+        or cfg["schema"] != SCHEMA
+        or cfg["suite"] != suite
+        or cfg["policy_action_budget"] != limit
+        or limit != BUDGET[suite]
+        or plan["policy_action_budget"] != limit
+        or cfg["overlap_pct"] != p
+        or p not in plan["overlaps"]
+        or cfg["task_id"] not in plan["tasks"]
+        or cfg["policy"] not in plan["policies"]
+        or not 0 <= cfg["trial"] < plan["trials"]
+        or cfg["virtual_rtt_mode"] != "zero"
+        or plan["rtt_mode"] != "zero"
+        or cfg["fixed_rtt_ms"] is not None
+    ):
         raise ValueError("episode/suite/budget identity mismatch")
-    check_metadata(cfg["policy_metadata"],plan)
+    for key, val in (
+        ("control_ms", 50),
+        ("model_ms", 2),
+        ("chunk_size", 8),
+        ("env_seed", 0),
+        ("seed", 7),
+        ("stabilization_ms", 500),
+    ):
+        if cfg[key] != val:
+            raise ValueError("episode configuration changed")
+    if (
+        plan["checkpoint_revision"] != cfg["policy_metadata"]["checkpoint_revision"]
+        or plan["model_id"] != cfg["policy_metadata"]["model_id"]
+    ):
+        raise ValueError("plan does not identify the served model")
+    check_metadata(cfg["policy_metadata"], plan)
     if cfg["policy_metadata"].get("synthetic_fixture"):
         raise ValueError("fixture in study")
 
 
-def verify_frames(path,n):
-    proc=subprocess.run(["ffmpeg","-v","error","-xerror","-nostdin","-i",str(path),"-map","0:v:0",
-                         "-vsync","0","-f","null","-","-progress","pipe:1"],capture_output=True,text=True,check=True)
-    counts=[int(line.split("=")[1]) for line in proc.stdout.splitlines() if line.startswith("frame=")]
-    if not counts or counts[-1]!=n:
+def verify_frames(path, n):
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-nostdin",
+            "-i",
+            str(path),
+            "-map",
+            "0:v:0",
+            "-vsync",
+            "0",
+            "-f",
+            "null",
+            "-",
+            "-progress",
+            "pipe:1",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    counts = [
+        int(line.split("=")[1]) for line in proc.stdout.splitlines() if line.startswith("frame=")
+    ]
+    if not counts or counts[-1] != n:
         raise ValueError("video frame count differs from applied actions")
 
 
@@ -78,7 +128,7 @@ def audit(folder, p, limit):
     def close(a, b):
         check(abs(float(a) - float(b)) < 2e-7, f"timing discrepancy {a} vs {b}")
 
-    check(ep["valid"] == "True" and acts and req, "invalid episode")
+    check(ep["valid"] == "True" and 0 < len(acts) <= limit and req, "invalid episode")
     check(
         events[0]["event"] == "evaluation_start" and events[-1]["event"] == "terminal",
         "event endpoints",
@@ -90,22 +140,46 @@ def audit(folder, p, limit):
     config_file = folder.parent / "configuration.json"
     config = json.loads(config_file.read_text()) if config_file.is_file() else None
     if config:
-        plan=read(folder.parent.parent.parent/"plan.json")
-        validate_config(config,plan,p,limit)
-        session = config["policy_metadata"]["trace_session"]
+        plan = read(folder.parent.parent.parent / "plan.json")
+        validate_config(config, plan, p, limit)
+        md = config["policy_metadata"]
+        startup = read(folder.parent.parent / "model/policy_metadata.json")
+        check(
+            md["server_instance"] == startup["server_instance"] and md["trace_schema"] == 1,
+            "invalid server identity",
+        )
+        check(
+            all(md.get(k) == v for k, v in startup.items() if k != "contract_sha256"),
+            "startup metadata differs from handshake",
+        )
+        session = md["trace_session"]
         task = config["task_language"]
         warmups = config["warmup_trace_paths_relative_to_trace"]
         check(len(warmups) == 2, "expected two isolated warmups")
         for j, path in enumerate(warmups, 1):
             model_record(folder, path, session, j, task)
     policy = ep["policy"]
-    aligned = policy=="aligned_tail"
-    check(policy in ("aligned_tail","fifo_full") and (not aligned or p==50),"invalid policy")
+    aligned = policy == "aligned_tail"
+    check(policy in ("aligned_tail", "fifo_full") and (not aligned or p == 50), "invalid policy")
     if config:
-        check(policy==config["policy"],"policy/config mismatch")
-    n_actions=len(acts)
-    expected_captures=[0]+list(range(THRESHOLD[p],n_actions,4 if aligned else 8))
-    check(len(req)==len(expected_captures),"missing or excess requests")
+        check(policy == config["policy"], "policy/config mismatch")
+    n_actions = len(acts)
+    expected_captures = [0] + list(range(THRESHOLD[p], n_actions, 4 if aligned else 8))
+    check(len(req) == len(expected_captures), "missing or excess requests")
+    begins = [e for e in events if e["event"] == "action_begin"]
+    ends = [e for e in events if e["event"] == "action_end"]
+    check(len(begins) == len(ends) == len(acts), "action event count")
+    for n, (a, b, e) in enumerate(zip(acts, begins, ends), 1):
+        check(
+            (b["request_id"], b["action_index"]) == (int(a["request_id"]), int(a["action_index"]))
+            and e["completed"] == n,
+            "action event identity",
+        )
+        close(b["virtual_s"], a["start_s"])
+        close(e["virtual_s"], a["end_s"])
+        close(e["physics_s"], a["physics_end_s"])
+    close(events[-1]["virtual_s"], acts[-1]["end_s"])
+    check(events[-1]["reason"] == ep["termination_reason"], "terminal event reason")
     chunks = []
     for i, r in enumerate(req):
 
@@ -146,7 +220,10 @@ def audit(folder, p, limit):
             chunks.append((z["raw"], z["canonical"]))
         if config:
             rec, raw, canonical = model_record(folder, r["model_trace"], session, i + 3, task)
-            check(rec["signature"]["unnorm_key"]==config["policy_metadata"]["unnorm_key"],"effective normalization key mismatch")
+            check(
+                rec["signature"]["unnorm_key"] == config["policy_metadata"]["unnorm_key"],
+                "effective normalization key mismatch",
+            )
             check(
                 np.array_equal(raw, chunks[-1][0]) and np.array_equal(canonical, chunks[-1][1]),
                 "server outputs differ from saved chunk",
@@ -156,39 +233,56 @@ def audit(folder, p, limit):
             check(rec["obs_hash"] == hashes, "model request differs from saved observation")
         elif r["model_trace"] != "scripted":
             raise ValueError("missing model episode configuration")
-        offset=4 if aligned and i else 0
-        first=8+(i-1)*4 if offset else 8*i
-        used=min(8-offset,max(0,n_actions-first))
-        skip=offset if used else 0
-        discarded=list(range(1,skip+1))
-        remainder=list(range(skip+used+1,9))
-        check(int(r["used"])==used and int(r["alignment_skipped"])==skip and
-              int(r["unused"])==int(r["terminal_unused"])==len(remainder),"action accounting")
-        check(json.loads(r["skipped_indices"])==discarded and
-              json.loads(r["terminal_unused_indices"])==remainder,"chunk disposition")
-        check(r["unused_reason"]==(ep["termination_reason"] if remainder else "") and
-              r["skip_reason"]==("four_actions_since_capture" if skip else ""),"disposition reason")
-        check(int(r["planned_first_index"])==1+offset and int(r["planned_last_index"])==8
-              and r["policy"]==policy,"planned indices")
+        offset = 4 if aligned and i else 0
+        first = 8 + (i - 1) * 4 if offset else 8 * i
+        used = min(8 - offset, max(0, n_actions - first))
+        skip = offset if used else 0
+        discarded = list(range(1, skip + 1))
+        remainder = list(range(skip + used + 1, 9))
+        check(
+            int(r["used"]) == used
+            and int(r["alignment_skipped"]) == skip
+            and int(r["unused"]) == int(r["terminal_unused"]) == len(remainder),
+            "action accounting",
+        )
+        check(
+            json.loads(r["skipped_indices"]) == discarded
+            and json.loads(r["terminal_unused_indices"]) == remainder,
+            "chunk disposition",
+        )
+        check(
+            r["unused_reason"] == (ep["termination_reason"] if remainder else "")
+            and r["skip_reason"] == ("four_actions_since_capture" if skip else ""),
+            "disposition reason",
+        )
+        check(
+            int(r["planned_first_index"]) == 1 + offset
+            and int(r["planned_last_index"]) == 8
+            and r["policy"] == policy,
+            "planned indices",
+        )
         if used:
-            start=max(float(r["ready_virtual_s"]),float(acts[first-1]["end_s"]) if i else 0)
-            close(r["first_apply_s"],start)
-            close(r["install_s"],start)
+            start = max(float(r["ready_virtual_s"]), float(acts[first - 1]["end_s"]) if i else 0)
+            close(r["first_apply_s"], start)
+            close(r["install_s"], start)
         else:
-            check(not r["first_apply_s"] and not r["install_s"],"terminal pending installed")
+            check(not r["first_apply_s"] and not r["install_s"], "terminal pending installed")
         if aligned and i:
-            check(int(r["remaining_in_source"])==4,"wrong prefetch distance")
+            check(int(r["remaining_in_source"]) == 4, "wrong prefetch distance")
     waits = 0.0
     previous = 0.0
     for n, a in enumerate(acts):
-        if aligned and n>=8:
-            rid,ordinal=divmod(n-8,4)
-            rid+=1
-            index=ordinal+4
+        if aligned and n >= 8:
+            rid, ordinal = divmod(n - 8, 4)
+            rid += 1
+            index = ordinal + 4
         else:
-            rid,index=divmod(n,8)
-            ordinal=index
-        check(int(a["completed"])==n+1 and int(a["applied_ordinal"])==ordinal+1,"action ordinal")
+            rid, index = divmod(n, 8)
+            ordinal = index
+        check(
+            int(a["completed"]) == n + 1 and int(a["applied_ordinal"]) == ordinal + 1,
+            "action ordinal",
+        )
         check(int(a["request_id"]) == rid + 1 and int(a["action_index"]) == index + 1, "FIFO")
         r = req[rid]
         start, end = float(a["start_s"]), float(a["end_s"])
@@ -232,40 +326,56 @@ def audit(folder, p, limit):
         "terminal success inconsistent",
     )
     check(sum(e["event"] == "stall_begin" for e in events) == int(ep["stall_count"]), "stall count")
-    check(int(ep["install_count"])==sum(bool(r["install_s"]) for r in req) and
-          int(ep["issued_requests"])==len(req),"install/request counts")
-    check(int(ep["alignment_skipped"])==sum(int(r["alignment_skipped"]) for r in req) and
-          int(ep["terminal_unused"])==8*len(req)-len(acts)-int(ep["alignment_skipped"]),"episode disposition")
+    check(
+        int(ep["install_count"]) == sum(bool(r["install_s"]) for r in req)
+        and int(ep["issued_requests"]) == len(req),
+        "install/request counts",
+    )
+    check(
+        int(ep["alignment_skipped"]) == sum(int(r["alignment_skipped"]) for r in req)
+        and int(ep["terminal_unused"]) == 8 * len(req) - len(acts) - int(ep["alignment_skipped"]),
+        "episode disposition",
+    )
     if aligned:
-        check(all(float(r["virtual_rtt_s"])==0 for r in req) and not starts,"aligned clock")
+        check(all(float(r["virtual_rtt_s"]) == 0 for r in req) and not starts, "aligned clock")
         # Compare the full causal order independently, including all tied timestamps.
-        expected=[("evaluation_start",None)]
-        def request_events(rid,pending):
-            expected.extend((kind,rid) for kind in ("snapshot","request","ready"))
+        expected = [("evaluation_start", None)]
+
+        def request_events(rid, pending):
+            expected.extend((kind, rid) for kind in ("snapshot", "request", "ready"))
             if pending:
-                expected.append(("pending",rid))
-        request_events(1,False)
-        expected.append(("install",1))
-        for n,a in enumerate(acts):
-            rid=int(a["request_id"])
-            if n==4:
-                request_events(2,True)
-            if n>=8 and n%4==0:
-                expected.extend([("install",rid),("alignment_skip",rid)])
-                request_events(rid+1,True)
-            expected.extend([("action_begin",rid),("action_end",None)])
-        expected.append(("terminal",None))
-        check([(v["event"],v.get("request_id")) for v in events]==expected,"aligned event sequence")
+                expected.append(("pending", rid))
+
+        request_events(1, False)
+        expected.append(("install", 1))
+        for n, a in enumerate(acts):
+            rid = int(a["request_id"])
+            if n == 4:
+                request_events(2, True)
+            if n >= 8 and n % 4 == 0:
+                expected.extend([("install", rid), ("alignment_skip", rid)])
+                request_events(rid + 1, True)
+            expected.extend([("action_begin", rid), ("action_end", None)])
+        expected.append(("terminal", None))
+        check(
+            [(v["event"], v.get("request_id")) for v in events] == expected,
+            "aligned event sequence",
+        )
         for e in events:
-            if e["event"]=="alignment_skip":
-                check(e["indices"]==[1,2,3,4],"skip event indices")
-                close(e["physics_s"],int(e["completed"])*DT)
-                close(e["virtual_s"],float(req[e["request_id"]-1]["install_s"]))
+            if e["event"] == "alignment_skip":
+                check(e["indices"] == [1, 2, 3, 4], "skip event indices")
+                close(e["physics_s"], int(e["completed"]) * DT)
+                close(e["virtual_s"], float(req[e["request_id"] - 1]["install_s"]))
     if config:
-        check(all(float(r["virtual_rtt_s"])==0 for r in req) and waits<2e-7,"nonzero RTT or wait")
-        check(ep["termination_reason"]==("success" if ep["success"]=="True" else "policy_budget"),"termination reason")
+        check(
+            all(float(r["virtual_rtt_s"]) == 0 for r in req) and waits < 2e-7, "nonzero RTT or wait"
+        )
+        check(
+            ep["termination_reason"] == ("success" if ep["success"] == "True" else "policy_budget"),
+            "termination reason",
+        )
         if plan["video"]:
-            verify_frames(folder.parent/"physics.mp4",len(acts))
+            verify_frames(folder.parent / "physics.mp4", len(acts))
     return dict(
         passed=True,
         actions=len(acts),
@@ -288,13 +398,14 @@ if __name__ == "__main__":
     import sys
 
     import argparse
-    parser=argparse.ArgumentParser()
-    parser.add_argument("trace",type=Path)
-    parser.add_argument("p",type=int)
-    parser.add_argument("limit",type=int)
-    parser.add_argument("--identity",required=True)
-    args=parser.parse_args()
-    c=read(args.trace.parent/"configuration.json")
-    if args.identity!=marker(c["task_id"],c["trial"],args.p,c["policy"]):
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("trace", type=Path)
+    parser.add_argument("p", type=int)
+    parser.add_argument("limit", type=int)
+    parser.add_argument("--identity", required=True)
+    args = parser.parse_args()
+    c = read(args.trace.parent / "configuration.json")
+    if args.identity != marker(c["task_id"], c["trial"], args.p, c["policy"]):
         raise ValueError("marker identity mismatch")
-    print(json.dumps(audit(args.trace,args.p,args.limit)))
+    print(json.dumps(audit(args.trace, args.p, args.limit)))
