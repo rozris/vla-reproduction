@@ -58,6 +58,16 @@ class Reports(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_identity(dict(self.plan, policy_action_budget=220))
 
+    def test_gate_rejects_changed_observation_or_initialization(self):
+        self.args.phase = "smoke"
+        smoke = plan(self.args)
+        for key in ("fixed_ms", "env_seed", "warmups", "stabilize_native_steps", "sensor_phase_ms",
+                    "sensor_latency_ms", "extra_transport_ms"):
+            with self.subTest(key=key):
+                (self.root / "plan.json").write_text(json.dumps(dict(smoke, **{key: 99})))
+                with self.assertRaisesRegex(ValueError, key):
+                    validate_smoke(self.root, self.plan)
+
     def test_equal_task_time(self):
         def cell(root, name, suite, task, trial, policy, v1):
             return dict(
