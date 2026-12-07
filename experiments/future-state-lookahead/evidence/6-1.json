@@ -1,0 +1,54 @@
+{
+  "task": 6,
+  "trial": 1,
+  "boundaries": [
+    {
+      "completed": 5,
+      "state": "a84b862a6fcaf9de302157c51c06d1cfad11bcc637950f3541b315fc009ebdd0",
+      "observation": "cf8382199a152b5fe4ae98b5ff3e71bd46ec8cc604b918612092566d0889c2b5",
+      "done": false
+    },
+    {
+      "completed": 6,
+      "state": "5edac1735823f941535de682748334b6afd546434175256cc7383ad645d32b67",
+      "observation": "d75ed68c7232cc5641549ea9734b1d695d534955fd5783effa593e380aa4a45f",
+      "done": false
+    },
+    {
+      "completed": 7,
+      "state": "c7bdfd4272933e4b3e96937f7a9b0b8e6a465958bd08ed703271b881d0bdf079",
+      "observation": "eaff7afa5f4d599e8b0bcc714b0f0772acd2808ce85a321ecea1c669f79cdf61",
+      "done": false
+    },
+    {
+      "completed": 8,
+      "state": "1a18a3cc72277683eeb8ca2fa27af0b16e9ccdcf7fb14fb01e09713890198641",
+      "observation": "bad274d38600b291c65ae66ae6a85721a90c0f9754cdd457f95216945ad0e29f",
+      "done": false
+    },
+    {
+      "completed": 13,
+      "state": "7a00aace62466cd8dae9505a6af4882e71a9bf71318de386d20f654a35c9e838",
+      "observation": "e01454e3fa01f002b9832707c36a64a53425a55ac7d8fbb677005867b6dd8748",
+      "done": false
+    },
+    {
+      "completed": 14,
+      "state": "eda1d429c34738ff1b69bdd6b3c438c6594d7f893bc6fe6dfe4e5d2bfc85cb56",
+      "observation": "55786f93b4b44bf824baba3bda8a6f3468a98a80a56a9d14d2f6ea61a4d0b9bf",
+      "done": false
+    },
+    {
+      "completed": 15,
+      "state": "75414566af7f3a681b5d47307dfcb2483b8bd2a163fc9e514f612571bbb1ca12",
+      "observation": "2eaef5600ad3468a5632f1cd29750a800b44c95402cb2b10b1617897cea591b6",
+      "done": false
+    },
+    {
+      "completed": 16,
+      "state": "08372575de547307fcc3239b8f2f2b23c1920f84ff7a4945e04c92c282b4da8a",
+      "observation": "89d302e365359db7b96bb7d35ad743630a6ec8bf7f955e24c738e7c4a1bfca38",
+      "done": false
+    }
+  ]
+}
