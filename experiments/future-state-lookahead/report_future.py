@@ -17,6 +17,7 @@ def rows(path):
 
 
 def manipulation(states, commands):
+    check(len(states) == len(commands) + 1, "expected initial state and all endpoints")
     bowl = "akita_black_bowl_1"
     plate = "plate_1"
     start = states[0]["objects"]
@@ -49,11 +50,12 @@ def manipulation(states, commands):
 
 def hist(root, task, trial, p, tail):
     from contract import completed_folder
-    from results import legacy
+    from results import legacy, run_identity
     from audit import audit
     from contract import SPATIAL_SHA, REV, BASE_SHA
 
     pl = read(root / "plan.json")
+    run_identity(pl)
     check(
         pl["phase"] == "study"
         and pl["suite"] == "libero_spatial"
@@ -69,6 +71,8 @@ def hist(root, task, trial, p, tail):
     )
     name = f"task{task}-trial{trial}-p{p}" + ("-aligned_tail" if tail else "")
     if not (root / (name + ".json")).exists():
+        if list(root.glob(f"attempt-*/{name}/invalid.json")):
+            raise ValueError("invalid baseline attempt")
         return None
     folder = completed_folder(root, name)
     cfg = read(folder / "configuration.json")
@@ -82,6 +86,9 @@ def hist(root, task, trial, p, tail):
             md["precision"],
         )
         == (trial, task, p, REV["libero_spatial"], "bf16")
+        and md["checkpoint_manifest_sha256"] == SPATIAL_SHA
+        and md["load_in_4bit"] is False
+        and md["compilation"] == "disabled"
         and not md.get("synthetic_fixture"),
         "historical identity",
     )
@@ -92,7 +99,8 @@ def hist(root, task, trial, p, tail):
     req = rows(tr / "inference_requests.csv")
     return dict(
         manipulation=manipulation(
-            [json.loads(a["state_before"]) for a in actions],
+            [json.loads(actions[0]["state_before"])]
+            + [json.loads(a["state_after"]) for a in actions],
             [json.loads(a["applied"]) for a in actions],
         ),
         success=ep["success"] == "True",
@@ -100,6 +108,17 @@ def hist(root, task, trial, p, tail):
         virtual_s=float(ep["elapsed_virtual_sec"]),
         host_wall_s=float(ep["host_wall_sec"]),
         issued=len(req),
+        used_requests=sum(int(r["used"]) > 0 for r in req),
+        rtt_s=[float(r["measured_rtt_s"]) for r in req],
+        age=[
+            dict(
+                source_age_s=float(a["physical_staleness_s"]),
+                target_age_s=float(a["physical_staleness_s"]),
+                alignment_error_s=float(a["physical_staleness_s"])
+                - (int(a["action_index"]) - 1) * 0.05,
+            )
+            for a in actions
+        ],
         reason=ep["termination_reason"],
         steps=len(actions),
         states=[json.loads(a["state_after"])["state_sha"] for a in actions],
@@ -126,7 +145,7 @@ def current(root, task, trial, reference):
     obs = audit(folder)["observation_mae"]
     return dict(
         manipulation=manipulation(
-            [cfg["start_state"]] + [e["state"] for e in end[:-1]],
+            [cfg["start_state"]] + [e["state"] for e in end],
             [e["action"] for e in events if e["kind"] == "action_begin"],
         ),
         success=ep["reason"] == "success",
@@ -143,6 +162,7 @@ def current(root, task, trial, reference):
                 "virtual_s",
                 "host_wall_s",
                 "issued",
+                "used_requests",
                 "forecasts",
                 "shadow_steps",
             )

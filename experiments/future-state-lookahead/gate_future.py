@@ -54,9 +54,10 @@ def validated(marker):
 
 
 def legacy_match(folder, old, p, task, trial):
-    from results import legacy
+    from results import legacy, run_identity
 
     plan = read(old / "plan.json")
+    run_identity(plan)
     check(plan["git_commit"] == BASE_SHA and plan["rtt_mode"] == "zero", "legacy source")
     prev = completed_folder(old, f"task{task}-trial{trial}-p{p}")
     cfg = read(folder / "configuration.json")
@@ -115,18 +116,14 @@ def gate(study, roots, historical):
     cells = {}
     for root in roots:
         pl = read(root / "plan.json")
-        for key in (
-            "git_sha",
-            "scripts",
-            "suite",
-            "manifest_sha256",
-            "mode",
-            "seed",
-            "env_seed",
-            "budget",
-            "precision",
-        ):
+        varying = {"phase", "cells", "predictor", "delta", "p", "L", "effective_overlap"}
+        check(set(study) == set(pl), "plan fields")
+        for key in study.keys() - varying:
             check(study[key] == pl[key], key)
+        check(pl["cells"] == [dict(task=t, trial=0) for t in (0, 6)], "smoke cells")
+        length = {0: 0, 10: 1, 25: 2, 50: 4}.get(pl["p"])
+        check(length is not None and pl["L"] == length and pl["effective_overlap"] == length / 8,
+              "smoke overlap")
         condition = (pl["predictor"], pl["p"], pl["delta"])
         check(
             pl["phase"] == "smoke" and condition in required and condition not in cells,
