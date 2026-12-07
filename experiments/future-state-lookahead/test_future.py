@@ -110,6 +110,33 @@ class Tests(unittest.TestCase):
                 "policy_budget",
             )
 
+    def test_action_event_order(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "episode"
+            self.case(root, mode="fifo", p=50, n=9)
+            path = root / "events.jsonl"
+            original = path.read_text().splitlines()
+            for moved, before, error in [
+                (("action_end", 1), ("action_begin", 0), "action begin/end order"),
+                (("action_end", 9), ("action_begin", 8), "action begin/end order"),
+                (("install", 8), ("action_end", 8), "previous chunk end/install order"),
+            ]:
+                with self.subTest(moved=moved, before=before):
+                    rows = [json.loads(line) for line in original]
+                    slots = [(e["seq"], e["host_ns"]) for e in rows]
+
+                    def position(key):
+                        return next(i for i, e in enumerate(rows) if (e["kind"], e["n"]) == key)
+
+                    event = rows.pop(position(moved))
+                    rows.insert(position(before), event)
+                    # Preserve a valid global timeline so only the semantic ordering is wrong.
+                    for row, (seq, host_ns) in zip(rows, slots):
+                        row.update(seq=seq, host_ns=host_ns)
+                    path.write_text("".join(json.dumps(e) + "\n" for e in rows))
+                    with self.assertRaisesRegex(ValueError, error):
+                        audit(root)
+
     def test_corruption(self):
         with TemporaryDirectory() as tmp:
             for fault in ("oracle", "sign", "origin", "order", "rng", "gain", "main", "skip"):

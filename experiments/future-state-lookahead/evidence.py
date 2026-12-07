@@ -176,9 +176,11 @@ def audit(root):
             and np.array_equal(a["action"], chunks[rid + 1][i]),
             "main action",
         )
+        if rid > 0 and i == 0:
+            check(ends[j - 1]["seq"] < installs[rid]["seq"], "previous chunk end/install order")
+        check(a["seq"] < b["seq"], "action begin/end order")
         check(
             ready[rid]["seq"] < installs[rid]["seq"] < a["seq"]
-            and (rid == 0 or ends[rid * 8 - 1]["seq"] < installs[rid]["seq"]) < b["seq"]
             and (j == 0 or ends[j - 1]["seq"] < a["seq"]),
             "action order",
         )
