@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import numpy as np
 from shadow import new_world, isolated_rng, rng, digest
 from physics import digest as baseline_hash
-from engine import evaluate, write_json
+from transport import SimulationConnection
+from engine import evaluate, write_json, rng_components
 from evidence import audit
 from libero.libero import benchmark
 
@@ -29,7 +30,11 @@ def fixture_policy(obs):
     return raw, raw.copy(), 0.0, "scripted"
 
 
-def run(root, c, server=None):
+class ReplayBoundary(Exception):
+    """Stop a diagnostic replay after recording the requested video frame."""
+
+
+def run(root, c, server=None, *, replay=None):
     root.mkdir()
     (root / "trace").mkdir()
     s = benchmark.get_benchmark_dict()["libero_spatial"]()
@@ -39,22 +44,36 @@ def run(root, c, server=None):
     np.random.seed(7)
     main = new_world(task, initial)
     branch = client = video = None
+    def model_setup_call(operation, fn):
+        before = rng_components()
+        try:
+            return fn()
+        finally:
+            with (root / "model_setup_rng.jsonl").open("a") as out:
+                print(json.dumps(dict(operation=operation, before=before, after=rng_components())), file=out)
+
     try:
         init_start = perf_counter()
         if c["predictor"] != "fifo" and c["p"]:
             with isolated_rng(rng()):
                 branch = new_world(task, initial)
         c = dict(c, shadow_init_s=perf_counter() - init_start if branch else 0.0)
-        if server is None:
+        if replay is not None:
+            if server is not None:
+                raise ValueError("replay requires saved chunks only")
+            replay.check_start(initial, main)
+            predict = replay.predict
+        elif server is None:
             if not c.get("fixture"):
                 raise ValueError("missing BF16 server")
             predict = fixture_policy
         else:
             if c.get("fixture"):
                 raise ValueError("fixture cannot use BF16 server")
-            client = ModelClient(
-                SimpleNamespace(config=c, server=server, output=root, url="ws://127.0.0.1:8765")
-            )
+            client = model_setup_call("model_connect", lambda: ModelClient(
+                SimpleNamespace(config=c, server=server, output=root, url="ws://127.0.0.1:8765"),
+                connection_type=SimulationConnection,
+            ))
             md = client.md
             if (
                 md.get("synthetic_fixture")
@@ -73,7 +92,7 @@ def run(root, c, server=None):
             initial_hash=baseline_hash(initial),
             start_hash=baseline_hash(main.integration()),
             language=task.language,
-            warmups=[predict(main.warmup_obs)[3] for _ in range(2)],
+            warmups=[] if replay else [model_setup_call("warmup", lambda: predict(main.warmup_obs))[3] for _ in range(2)],
         )
         write_json(root / "configuration.json", c)
 
@@ -116,6 +135,7 @@ def run(root, c, server=None):
             delta=c["delta"],
             budget=c["budget"],
             frame=frame if video else None,
+            after_frame=replay.boundary if replay else None,
         )
         if video:
             video.stdin.close()
@@ -125,6 +145,15 @@ def run(root, c, server=None):
 
             verify_frames(root / "physics.mp4", result["applied"])
         write_json(root / "audit.json", audit(root))
+    except ReplayBoundary:
+        if replay is None:
+            raise
+        if video:
+            video.stdin.close()
+            if video.wait():
+                raise RuntimeError("replay encoding failed")
+            from audit import verify_frames
+            verify_frames(root / "physics.mp4", replay.stop)
     except BaseException as e:
         write_json(root / "invalid.json", dict(reason=type(e).__name__, message=str(e)))
         raise

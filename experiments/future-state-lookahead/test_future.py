@@ -42,7 +42,7 @@ def predict(obs):
 
 
 class Tests(unittest.TestCase):
-    def case(self, root, p=50, n=17, mode="oracle", d=0.0, end=None, shadow_end=None, done_at=None):
+    def case(self, root, p=50, n=17, mode="oracle", d=0.0, end=None, shadow_end=None, done_at=None, frame=None):
         root.mkdir()
         c = dict(fixture=True, p=p, predictor=mode, delta=d, budget=n)
         write_json(root / "configuration.json", c)
@@ -60,6 +60,7 @@ class Tests(unittest.TestCase):
                 p=p,
                 delta=d,
                 budget=n,
+                frame=frame,
             )
         audit(root)
         return result
@@ -109,6 +110,24 @@ class Tests(unittest.TestCase):
                 ],
                 "policy_budget",
             )
+
+    def test_oracle_rng_only_divergence(self):
+        import random
+        from shadow import isolated_rng, rng
+
+        with TemporaryDirectory() as tmp, isolated_rng(rng()):
+            for key, consume in [("python_rng", random.random), ("numpy_rng", np.random.random)]:
+                root = Path(tmp) / key
+                with self.assertRaisesRegex(ValueError, f"oracle differs at 8: {key}$"):
+                    self.case(root, n=9, frame=lambda w: consume() if w.n == 7 else None)
+                events = [json.loads(s) for s in (root / "events.jsonl").read_text().splitlines()]
+                mismatch = events[-1]["matches"]
+                self.assertEqual([k for k in mismatch if not mismatch[k]], [key])
+                probe = next(e for e in events if e["kind"] == "rng_probe" and
+                             e["operation"] == "video_capture" and e["n"] == 7)
+                self.assertNotEqual(probe["before"][key], probe["after"][key])
+                for side in ("before", "after"):
+                    self.assertTrue(list((root / "rng-states").glob(probe[side][key] + ".*")))
 
     def test_action_event_order(self):
         with TemporaryDirectory() as tmp:

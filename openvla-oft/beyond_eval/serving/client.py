@@ -8,10 +8,10 @@ from .protocol import ACTION_SPACE, MAX_BYTES, VERSION, RAW_KEYS, encode_request
 from .registry import MODELS
 
 class RemoteInferenceWorker:
-    def __init__(self, url, model, suite, timeout=180.):
+    def __init__(self, url, model, suite, timeout=180., *, connection_type=None):
         from websockets.sync.client import connect
         self.connection = connect(url, open_timeout=timeout, max_size=MAX_BYTES, compression=None,
-                                  proxy=None)
+                                  proxy=None, create_connection=connection_type)
         try:
             self.metadata = json.loads(self.connection.recv(timeout=timeout))
             m = self.metadata

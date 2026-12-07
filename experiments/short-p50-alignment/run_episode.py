@@ -20,9 +20,9 @@ from model_trace import array_hash
 
 
 class ModelClient:
-    def __init__(self, args):
+    def __init__(self, args, *, connection_type=None):
         self.worker = RemoteInferenceWorker(
-            args.url, "openvla_oft", args.config["suite"], timeout=180
+            args.url, "openvla_oft", args.config["suite"], timeout=180, connection_type=connection_type
         )
         self.md = self.worker.metadata
         try:

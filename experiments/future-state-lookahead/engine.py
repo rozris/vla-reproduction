@@ -2,11 +2,24 @@
 
 from pathlib import Path
 import json
+import pickle
 import hashlib
 from time import perf_counter_ns
 import numpy as np
 import mujoco
 from shadow import state, digest, synchronize, isolated_rng, rng
+
+
+def rng_components(states=None):
+    return {
+        name: hashlib.sha256(pickle.dumps(value, protocol=4)).hexdigest()
+        for name, value in zip(("python_rng", "numpy_rng"), rng() if states is None else states)
+    }
+
+
+def comparison(world, obs, done, states=None):
+    return dict(physics_control=digest(state(world)), observation=digest(obs),
+                success=bool(done), **rng_components(states))
 
 
 def write_json(path, obj):
@@ -17,6 +30,7 @@ def write_json(path, obj):
 class Trace:
     def __init__(self, root):
         self.root = Path(root)
+        self.saved_rng = set()
         self.seq = 0
         self.checksums = {}
         self.events = (self.root / "events.jsonl").open("x")
@@ -30,6 +44,32 @@ class Trace:
             file=self.events,
             flush=True,
         )
+
+    def record_rng(self):
+        states = rng()
+        keys = rng_components(states)
+        directory = self.root / "rng-states"
+        for name, key in keys.items():
+            if key in self.saved_rng:
+                continue
+            directory.mkdir(exist_ok=True)
+            if name == "python_rng":
+                write_json(directory / (key + ".json"), states[0])
+            else:
+                algorithm, keys_mt, position, has_gauss, cached = states[1]
+                with (directory / (key + ".npz")).open("xb") as f:
+                    np.savez(f, algorithm=algorithm, keys=keys_mt, position=position,
+                             has_gauss=has_gauss, cached=cached)
+            self.saved_rng.add(key)
+        return keys
+
+    def probe(self, world, n, operation, fn, *args):
+        before = self.record_rng()
+        try:
+            return fn(*args)
+        finally:
+            self.event("rng_probe", n, world=world, operation=operation,
+                       before=before, after=self.record_rng())
 
     def arrays(self, name, values):
         with (self.root / (name + ".npz")).open("xb") as f:
@@ -59,7 +99,7 @@ class Trace:
         return self.arrays(name, values)
 
 
-def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220, frame=None):
+def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220, frame=None, after_frame=None):
     if (
         predictor not in ("fifo", "oracle", "gain_mismatch")
         or p not in (0, 10, 25, 50)
@@ -85,7 +125,7 @@ def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220
             "model_request", n, rid=issued, origin=origin, input=key, source=source, target=target
         )
         model_start = perf_counter_ns()
-        raw, cmd, rtt, wire = predict(obs)
+        raw, cmd, rtt, wire = trace.probe("main", n, "model_call", predict, obs)
         predicted_at = perf_counter_ns()
         raw, cmd = np.asarray(raw), np.asarray(cmd)
         if any(x.shape != (8, 7) or not np.isfinite(x).all() for x in (raw, cmd)):
@@ -104,7 +144,7 @@ def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220
         return issued, cmd.copy(), source, target
 
     try:
-        active = request(main.capture(), "live", 0, 0)
+        active = request(trace.probe("main", n, "capture", main.capture), "live", 0, 0)
         reason = None
         while not reason:
             rid, cmd, source, target = active
@@ -116,21 +156,21 @@ def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220
             for i, action in enumerate(cmd):
                 if L and i == 8 - L:
                     if predictor == "fifo":
-                        pending = request(main.capture(), "live", n, n)
+                        pending = request(trace.probe("main", n, "capture", main.capture), "live", n, n)
                     elif budget - n <= L:
                         trace.event("skip", n, reason="insufficient_remaining_budget")
                     else:
                         forecasts += 1
                         capture_start = perf_counter_ns()
                         before = digest(state(main)), digest(rng())
-                        trace.snapshot(f"source-state-{n}", main)
-                        trace.arrays(f"source-obs-{n}", main.capture())
+                        trace.probe("main", n, "state_save", trace.snapshot, f"source-state-{n}", main)
+                        trace.arrays(f"source-obs-{n}", trace.probe("main", n, "capture", main.capture))
                         trace.event("forecast_trigger", n, rid=rid, L=L, delta=delta)
                         with isolated_rng(rng()):
                             sync_start = perf_counter_ns()
                             synchronize(main, shadow)
                             sync_end = perf_counter_ns()
-                            trace.snapshot(f"synced-{n}", shadow)
+                            trace.probe("shadow", n, "state_save", trace.snapshot, f"synced-{n}", shadow)
                             trace.event(
                                 "synced",
                                 n,
@@ -150,7 +190,7 @@ def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220
                                     break
                                 step_start = perf_counter_ns()
                                 try:
-                                    done = shadow.step(effective)
+                                    done = trace.probe("shadow", n + j - i + 1, "env.step", shadow.step, effective)
                                 except (RuntimeError, mujoco.FatalError) as exc:
                                     if predictor != "gain_mismatch" or not (
                                         isinstance(exc, mujoco.FatalError)
@@ -163,16 +203,13 @@ def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220
                                 step_end = perf_counter_ns()
                                 shadow_steps += 1
                                 at = n + j - i + 1
-                                future = shadow.capture()
+                                future = trace.probe("shadow", at, "capture", shadow.capture)
                                 capture_end = perf_counter_ns()
                                 pred = trace.arrays(f"pred-{at}", future)
-                                sh = trace.snapshot(f"pred-state-{at}", shadow)
-                                predictions[at] = (
-                                    digest(state(shadow)),
-                                    digest(future),
-                                    done,
-                                    digest(rng()),
-                                )
+                                sh = trace.probe("shadow", at, "state_save", trace.snapshot, f"pred-state-{at}", shadow)
+                                states = rng()
+                                shadow_rng = digest(states)
+                                predictions[at] = comparison(shadow, future, done, states), shadow_rng
                                 trace.event(
                                     "shadow_step",
                                     n,
@@ -185,7 +222,7 @@ def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220
                                     ).tolist(),
                                     step_s=(step_end - step_start) / 1e9,
                                     render_s=(capture_end - step_end) / 1e9,
-                                    rng_sha=digest(rng()),
+                                    rng_sha=shadow_rng,
                                     ticks=shadow.last_ticks,
                                     done=bool(done),
                                     obs=pred,
@@ -223,10 +260,10 @@ def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220
                     alignment_error_s=(n - target - i) * 0.05,
                 )
                 action_start = perf_counter_ns()
-                success = main.step(action.copy())
+                success = trace.probe("main", n + 1, "env.step", main.step, action.copy())
                 step_time = (perf_counter_ns() - action_start) / 1e9
                 n += 1
-                telemetry = main.telemetry()
+                telemetry = trace.probe("main", n, "telemetry", main.telemetry)
                 trace.event(
                     "action_end",
                     n,
@@ -236,17 +273,24 @@ def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220
                     state=telemetry,
                 )
                 if n in predictions:
-                    obs = main.capture()
+                    obs = trace.probe("main", n, "capture", main.capture)
                     trace.arrays(f"true-{n}", obs)
-                    trace.snapshot(f"true-state-{n}", main)
-                    actual = (digest(state(main)), digest(obs), success, digest(rng()))
-                    trace.event(
-                        "live_forecast_match", n, exact=predictions[n] == actual, rng_sha=actual[-1]
-                    )
-                    if predictor == "oracle" and predictions[n] != actual:
-                        raise ValueError(f"oracle differs at {n}")
+                    trace.probe("main", n, "state_save", trace.snapshot, f"true-state-{n}", main)
+                    states = rng()
+                    actual = comparison(main, obs, success, states)
+                    expected, expected_rng = predictions[n]
+                    actual_rng = digest(states)
+                    matches = {key: value == actual[key] for key, value in expected.items()}
+                    exact = all(matches.values()) and expected_rng == actual_rng
+                    trace.event("live_forecast_match", n, exact=exact,
+                                rng_sha=actual_rng, expected=expected, actual=actual, matches=matches)
+                    if predictor == "oracle" and not exact:
+                        failed = [key for key, matched in matches.items() if not matched]
+                        raise ValueError(f"oracle differs at {n}: {', '.join(failed) or 'combined_rng'}")
                 if frame:
-                    frame(main)
+                    trace.probe("main", n, "video_capture", frame, main)
+                if after_frame:
+                    after_frame(n, main, shadow)
                 if success or n == budget:
                     reason = "success" if success else "policy_budget"
                     break
@@ -256,7 +300,7 @@ def evaluate(main, shadow, predict, root, *, predictor, p, delta=0.0, budget=220
                 elif pending is not None:
                     active = pending
                 elif not L:
-                    active = request(main.capture(), "live", n, n)
+                    active = request(trace.probe("main", n, "capture", main.capture), "live", n, n)
                 else:
                     raise ValueError("missing pending chunk")
         result = dict(
