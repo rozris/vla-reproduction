@@ -6,6 +6,7 @@
 |FIFO実行|K8/10/16 × p0/10/25/50、終端後の先読み禁止|request/install境界、適用行、年齢誤差、1・中間・境界・220 Action終端、誤horizonの拒否を確認|
 |H12 Action 9|FIFO index0=0、ALIGN index0=4。行が同値でもindexで判定|正しい同値行はPASS、誤index・改変行・不正な早期終端は拒否。8 Actionでの成功はN/A|
 |Oracleとの比較|必須テンソル・signature・型・shape・全bit・順序・状態が一致|既知schema間の追加normalizedを許容。attention_mask欠損、BF16格納ビット、誤request、状態改変等を拒否|
+|A1再生比較|同じcorpusの全case・全headを比較|合成20観測×H8・H12の正例と最後のH12 payloadの改変拒否。外部旧ゲートはmock|
 |モデル境界|同じwire入力から保存nativeを再変換し適用候補行に一致|GR00T mockと既存観測変換を使用し、gripper反転と列入替を拒否|
 |セル再開・乱数|同一セルの全軌跡一致、p違いで同ordinalの乱数一致|新3モデル用CPU sampler doubleで別前置セル・新attemptを比較。warmup増減、誤seed、キー順序欠損を拒否。公式ランタイム再起動試験は未実施|
 |棚卸し|候補・欠損・重複・invalidを識別|仮設archiveで不完全attempt、候補、誤checkpoint、同一条件の重複runを確認|
@@ -13,7 +14,7 @@
 |実LIBERO初期化|全Task×全Trialを同じ初期化で復元|100/100。安定化直後のsuccessは0/100。各タスク言語・物体・初期状態/開始状態SHA・両カメラ・proprioのshape/dtypeを保存|
 |追加カメラ取得の副作用|同一固定方策でkeep/omitが一致|Task 0・6のTrial 0、K8/p50、各17 Action・3要求。両タスクで観測・適用列・telemetry・成功・RNGを含むイベントdigestが一致|
 
-CPU unittestは11テストメソッド（複数の条件・故障注入を含む）。実LIBERO試験は別プロセスで実施。Python 3.10.22、NumPy 1.26.4、MuJoCo 3.3.2、robosuite 1.4.1、ソフトウェアEGL。CPU環境のLIBEROおよびnative50実装の参照worktreeは 08292f86bac56eac83e951a447c53b8a78f78dca。生の結果は evidence/cpu-initial.jsonl と evidence/cpu-capture.jsonl。これらはH100上の再利用証跡やタスク精度の実測ではない。
+CPU unittestは12テストメソッド（複数の条件・故障注入を含む）。実LIBERO試験は別プロセスで実施。Python 3.10.22、NumPy 1.26.4、MuJoCo 3.3.2、robosuite 1.4.1、ソフトウェアEGL。CPU環境のLIBEROおよびnative50実装の参照worktreeは 08292f86bac56eac83e951a447c53b8a78f78dca。生の結果は evidence/cpu-initial.jsonl と evidence/cpu-capture.jsonl。これらはH100上の再利用証跡やタスク精度の実測ではない。
 
 ## Smoke設計の内訳
 

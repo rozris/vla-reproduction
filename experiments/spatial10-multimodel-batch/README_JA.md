@@ -79,7 +79,7 @@ PY
 ## 計画・証跡・承認
 
 - designの各行は条件・task/trial・期待される旧run・依存のprovisional IDを持つ。最終planはモデル契約、sampling、初期状態、物理条件を追加してcell IDを発行する。各セルに採用証跡と依存cell IDを保存する。
-- reviewは人が確認した証跡を取り込む。ゲート記録はstatusと絶対パス→SHA256を持つ。モデル別に immutable_checkpoint、sampling、normalization、environment_lock の証跡、100個の initial_states、採用する旧監査＋等価性記録、必要byte・個人空きbyte・予想秒が必要。未測定値にはPASSを付けない。
+- reviewは人が確認した証跡を取り込む。ゲート記録はstatusと絶対パス→SHA256を持つ。モデル別に immutable_checkpoint、sampling、normalization、environment_lock の証跡（先頭3項目は各1件の正規manifestのファイルSHA）、100個の initial_states、採用する旧監査＋等価性記録、必要byte・個人空きbyte・予想秒が必要。未測定値にはPASSを付けない。
 - 以下は将来のレビュー後に使用するCPU用コマンド。preflightは承認、技術レビュー、計画、依存、成果物を照合する。台帳には有効失敗も記録し、同セルの重複完了を拒否する。人の明示承認が得られたSHAを使うこと。
 
 ```bash

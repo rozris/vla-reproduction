@@ -38,6 +38,28 @@ def audit(row,tree,python,historical,prior=None):
     directory={"future":"future-state-lookahead","h12":"extended-horizon-fifo","tail":"short-p50-alignment",
                "ref":"simplified-time-control","remaining":"simplified-time-control"}[kind]
     folder=tree/"experiments"/directory
+    cfg = read(ep / "configuration.json")
+    if kind == "future":
+        condition = dict(schema="future-state-v2", mode="zero", seed=7, env_seed=0,
+                         suite="libero_spatial", control_ms=50, internal_ms=2, budget=220,
+                         chunk=8, predictor=c["policy"], p=c["p"], delta=c["delta_pct"]/100)
+    else:
+        condition = dict(virtual_rtt_mode="zero", seed=7, env_seed=0, suite="libero_spatial",
+                         control_ms=50, model_ms=2, policy_action_budget=220,
+                         chunk_size=8, stabilization_ms=500)
+        if kind in ("ref","remaining"):
+            condition["schema"] = 1
+        elif kind == "h12":
+            condition["schema"] = "extended-native50-v1"
+        if plan["rtt_mode"] != "zero":
+            raise ValueError("historical plan used nonzero RTT")
+    if any(cfg.get(k) != v for k,v in condition.items()):
+        raise ValueError("historical cell conditions differ")
+    source_dir = tree if kind == "future" else folder
+    for name,pin in plan["scripts"].items():
+        path = (source_dir / name).resolve()
+        if not path.is_relative_to(source_dir) or sha(path) != pin:
+            raise ValueError("historical source changed: "+name)
     marker=Path(row["marker"])
     for path,key in [(marker,"marker_sha256"),(run/"plan.json","plan_sha256"),(ep/"configuration.json","config_sha256")]:
         if sha(path)!=row[key]: raise ValueError("candidate changed")

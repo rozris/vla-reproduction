@@ -84,6 +84,8 @@ def finalized(d,review):
     for contract in contracts.values():
         for name in ("immutable_checkpoint","sampling","normalization","environment_lock"):
             artifacts(contract[name])
+            if name != "environment_lock":
+                check(len(contract[name]) == 1, name+" requires one canonical manifest")
     check(set(states)=={f"{t}/{i}" for t in range(10) for i in range(10)},"100 initial states required")
     estimates=review["estimates"]
     for key in ("required_bytes","available_personal_bytes","estimated_seconds"):
@@ -95,10 +97,10 @@ def finalized(d,review):
         c=row["coordinate"]; m=contracts[c["model"]]
         initial=states[f"{c['task']}/{c['trial']}"]
         check(re.fullmatch("[a-f0-9]{64}",initial),"initial state hash")
-        sampling_contract=sampling(c,initial,digest(sorted(m["immutable_checkpoint"].values())),
-                                   digest(sorted(m["sampling"].values())))
+        sampling_contract=sampling(c,initial,next(iter(m["immutable_checkpoint"].values())),
+                                   next(iter(m["sampling"].values())))
         conditions=dict(**CLOCK,**c,initial=initial,sampling=sampling_contract,
-                        normalization=digest(sorted(m["normalization"].values())))
+                        normalization=next(iter(m["normalization"].values())))
         cid=digest(conditions)
         dep=[ids[x] for x in row["requires"]]
         ids[row["provisional_id"]]=cid
@@ -144,9 +146,13 @@ def resume_rows(plan,ledger):
     """Replay durable, plan-bound completion records, including effective dependency IDs."""
     adopted={c["cell_id"]:digest(c["adopted"]) for c in plan["cells"] if c["adopted"]}
     by_id={c["cell_id"]:c for c in plan["cells"]}
+    for c in plan["cells"]:
+        if c["adopted"] and not set(c["requires"]).issubset(adopted):
+            raise ValueError("adopted cell lacks audited controls")
     for r in ledger:
         cid=r["cell_id"]
         check(cid in by_id and cid not in adopted and r["valid"] is True,"unexpected completion")
+        check(all(k in adopted for k in by_id[cid]["requires"]),"missing prerequisite evidence")
         check(r["dependencies"]=={k:adopted[k] for k in by_id[cid]["requires"]},"dependency mismatch")
         artifacts(r["artifacts"])
         adopted[cid]=digest(r)

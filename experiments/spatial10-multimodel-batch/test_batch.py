@@ -127,6 +127,9 @@ class Tests(unittest.TestCase):
             entry=dict(cell_id=cid,valid=True,artifacts=pin,dependencies={})
             self.assertEqual(len(resume_rows(plan,[entry])),3399)
             with self.assertRaises(ValueError):resume_rows(plan,[entry,entry])
+            dependent=next(c for c in plan["cells"] if c["requires"])
+            with self.assertRaisesRegex(ValueError,"missing prerequisite"):
+                resume_rows(plan,[dict(entry,cell_id=dependent["cell_id"])])
             with path.open("ab") as f:f.write(b" ")
             with self.assertRaises(ValueError):preflight(path,tech,approval)
             artifact.unlink()

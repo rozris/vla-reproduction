@@ -24,6 +24,7 @@ class Recorder:
         self.count+=1
         warm=self.count<=2
         start=perf_counter()
+        wire={"wire/"+k:np.asarray(v).copy() for k,v in obs.items()}
         args=prepare(obs,language)
         captures={}
         for key,value in args.items():
@@ -38,11 +39,11 @@ class Recorder:
         if self.sync:self.sync()
         api_end=perf_counter()
         after=self.rng_state()
+        native_copy={"native/"+k:np.asarray(v).copy() for k,v in native.items()}
         result=convert(native)
         if result.shape!=(self.k,7) or not np.isfinite(result).all():
             raise ValueError("model contract: native horizon/action")
-        arrays={**captures,**{"wire/"+k:v for k,v in obs.items()},
-                **{"native/"+k:v for k,v in native.items()},"canonical":result}
+        arrays={**captures,**wire,**native_copy,"canonical":result}
         if any(np.asarray(v).dtype.hasobject for v in arrays.values()):
             raise ValueError("native trace contains non-array data")
         name=f"{self.count:05d}"
