@@ -101,3 +101,12 @@ sha256sum "$STATE/final-plan.json"
 ```
 
 採用済み旧セルの依存不足は最終plan生成で停止する。全Smokeの技術レビュー後、利用者が別途その最終plan SHAを承認する。将来のStudy用 register.py はStudy phaseのエピソード・契約・モデル受信証跡・乱数・全適用列・終端・保存監査を再読し、ロック下で追記する。今回対応する新規完了証跡は新3モデルのFIFO schema。OFTのStudy完了記録は対応する独立監査の統合まで受理しない。このディレクトリに本測定の起動コマンドはない。
+
+### Stage 1のAction受信契約
+
+全モデルで受信形状は H×7、全成分は有限値。各要求の受信JSON（例 `00001.json`）の `gripper` に全H行を対象とする `outside_unit_range`（厳密に−1未満または+1超の行数）、`minimum`、`maximum` を保存する。Warmupと本要求は同じ集計で、適用前に終端で余った行も含む。
+
+- π0.5は公式policy出力の7列をそのまま使う。公式LIBERO clientはキューから取り出した行をenv.stepに渡す。Stage 1でも有限なgripperの大きさと符号を保存してFIFOに渡す。[LiberoOutputs](https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/policies/libero_policy.py)・[公式適用箇所](https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/examples/libero/main.py#L148-L153)
+- Cosmos-Policyの固定版は潜在表現からActionを平均で抽出し、dataset statsで線形に逆正規化する。この演算は範囲を保証せず、公式LIBERO clientはその行を直接適用する。Stage 1では先頭の単一バッチ次元があれば外し、受信値をそのまま使う。実重みでの範囲外の頻度は未測定。[出力生成](https://github.com/NVlabs/cosmos-policy/blob/18a2accadf4e7a3531e56754102af5a24d2316da/cosmos_policy/experiments/robot/cosmos_utils.py#L1122-L1138)・[env.step](https://github.com/NVlabs/cosmos-policy/blob/18a2accadf4e7a3531e56754102af5a24d2316da/cosmos_policy/experiments/robot/libero/run_libero_eval.py#L598-L607)
+- GR00Tは従来どおりXYZ、roll/pitch/yaw、gripperを連結し、gripperを `-sign(2*g-1)` で環境の指令へ変換する。変換後には既存共通プロトコルの範囲検査を適用する。
+- 環境側ではPhysics.stepが受け取ったActionをenv.stepへ渡し、robosuite 1.4.1のPandaGripperが符号から内部制御値の増分を決めて内部値をclipする。モデル出力とこの内部制御値は別々の量である。[PandaGripper.format_action](https://github.com/ARISE-Initiative/robosuite/blob/v1.4.1/robosuite/models/grippers/panda_gripper.py#L43-L58)

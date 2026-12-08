@@ -13,6 +13,24 @@ from native_trace import save
 from beyond_eval.serving.protocol import RAW_KEYS,validate_actions
 
 
+def received_actions(model, payload, horizon):
+    if model == "gr00t_n16":
+        return validate_actions(payload, horizon)
+    if model not in ("pi05", "cosmos_policy"):
+        raise ValueError(f"Unsupported Stage 1 action contract: {model}")
+    # Both official LIBERO clients apply the policy-returned rows directly.
+    chunk = np.asarray(payload, dtype=np.float64)
+    if chunk.shape != (horizon, 7) or not np.isfinite(chunk).all():
+        raise ValueError(f"Expected finite ({horizon}, 7) {model} actions; got {chunk.shape}")
+    return chunk
+
+
+def gripper_diagnostics(chunk):
+    values = chunk[:, -1]
+    return dict(outside_unit_range=int(np.count_nonzero((values < -1) | (values > 1))),
+                minimum=float(values.min()), maximum=float(values.max()))
+
+
 def rpc(ch, **msg):
     ch.write(json.dumps(msg).encode()+b"\n")
     ch.flush()
@@ -56,11 +74,12 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False):
             save(root/f"sent-{seq:05}.npz",wire)
             reply=rpc(ch,command="predict")
             if reply["instance"]!=instance or reply["sequence"]!=seq: raise ValueError("unexpected response")
-            chunk=validate_actions(reply["canonical"],h)
+            chunk=received_actions(model,reply["canonical"],h)
             name=f"{seq:05d}"
             pin=save(root/(name+".npz"),dict(**wire,canonical=chunk))
             output(root/(name+".json"),dict(**{k:cfg[k] for k in ("cell_id","attempt_id","server_instance","model","language")},
-                   sequence=seq,ordinal=seq if seq<=2 else seq-2,role="warmup" if seq<=2 else "policy",receiver_sha256=pin))
+                   sequence=seq,ordinal=seq if seq<=2 else seq-2,role="warmup" if seq<=2 else "policy",receiver_sha256=pin,
+                   gripper=gripper_diagnostics(chunk)))
             if interrupt and seq==3:raise InterruptedAttempt("diagnostic interruption after first policy response")
             return chunk[:k]
         for i in range(2):predict(obs,i)
