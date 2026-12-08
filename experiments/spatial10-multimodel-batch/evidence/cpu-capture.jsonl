@@ -1,0 +1,2 @@
+{"task": 0, "trial": 0, "keep": {"sha256": "2671931dadbb43cb07674d5c65e6989d50167bac3cfd3f02d808e22b3a25b7e7", "steps": 17, "requests": 3}, "omit": {"sha256": "2671931dadbb43cb07674d5c65e6989d50167bac3cfd3f02d808e22b3a25b7e7", "steps": 17, "requests": 3}, "equal": true}
+{"task": 6, "trial": 0, "keep": {"sha256": "09039fa563c690a8a11e252b12f9fde8899a118b83c00539751e03b79a15453f", "steps": 17, "requests": 3}, "omit": {"sha256": "09039fa563c690a8a11e252b12f9fde8899a118b83c00539751e03b79a15453f", "steps": 17, "requests": 3}, "equal": true}
