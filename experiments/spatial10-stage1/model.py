@@ -1,0 +1,93 @@
+"""Single-device worker. Control messages travel on a private inherited socket."""
+import argparse
+import json
+import socket
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+import paths
+from batch import output
+from inventory import read,sha
+from sampling import setup
+from native_trace import Recorder
+from policy_boundary import boundaries
+from verify import reference_inputs
+from evidence import canonical, identical, require
+from beyond_eval.serving.backends import create_backend
+from beyond_eval.serving.registry import MODELS
+
+
+def send(channel, obj):
+    channel.write(json.dumps(obj).encode()+b"\n")
+    channel.flush()
+
+
+def run(config, fd):
+    model=config["model"]
+    spec=MODELS[model]
+    args=SimpleNamespace(model=model, checkpoint=config["checkpoint_dir"],suite="libero_spatial",
+                         seed=7,denoising_steps=spec.denoising_steps,load_in_4bit=False,
+                         dataset_stats=config.get("dataset_stats"),text_embeddings=config.get("text_embeddings"))
+    if model=="cosmos_policy":
+        root=Path(config["checkpoint_dir"])
+        args.checkpoint=str(root/"Cosmos-Policy-LIBERO-Predict2-2B.pt")
+        args.dataset_stats=str(root/"libero_dataset_statistics.json")
+        args.text_embeddings=str(root/"libero_t5_embeddings.pkl")
+    backend=create_backend(args)
+    import importlib
+    module=importlib.import_module({"pi05":"openpi.policies.policy_config",
+                  "gr00t_n16":"gr00t.policy.gr00t_policy","cosmos_policy":"cosmos_policy.experiments.robot.cosmos_utils"}[model])
+    require(Path(module.__file__).resolve().is_relative_to(Path(config["upstream"]).resolve()),"official module outside pinned checkout")
+    prepare,invoke,convert=boundaries(model,backend)
+    instance=uuid.uuid4().hex
+    with socket.socket(fileno=fd) as sock, sock.makefile("rwb") as ch:
+        send(ch,dict(instance=instance))
+        for line in ch:
+            msg=json.loads(line)
+            if msg["command"]=="begin":
+                ep=Path(msg["episode"])
+                cfg=msg["config"];contract=cfg["conditions"]["sampling"]
+                state=setup(model,contract["seed"],getattr(backend,"policy",None))
+                ctx={k:cfg[k] for k in ("cell_id","attempt_id")}
+                recorder=Recorder(ep/"model",model,spec.chunk_size,
+                                  dict(ctx,server_instance=instance,group=contract["group_sha256"]),state)
+                output(ep/"handshake.json",dict(**ctx,phase=cfg["phase"],model=model,instance=instance,
+                       initial_rng=state(),contracts=config["contract_sha256"],group=contract["group_sha256"],
+                       seed=contract["seed"],horizon=spec.chunk_size,denoising_steps=spec.denoising_steps,
+                       upstream=config["upstream_sha"]))
+                send(ch,dict(initial_rng=state()))
+            elif msg["command"]=="verify":
+                from verify import verify_episode
+                result=verify_episode(ep,cfg["conditions"],cfg["phase"])
+                output(ep/"audit.json",result)
+                send(ch,dict(status="PASS"))
+            elif msg["command"]=="predict":
+                seq=recorder.count+1
+                with np.load(ep/f"sent-{seq:05}.npz",allow_pickle=False) as z:
+                    obs=dict(z)
+                language=cfg["language"]
+                if seq==1 and cfg["phase"]=="official-sync":
+                    # Matched initial sampler state and identical wire observation.
+                    direct=invoke(reference_inputs(model,obs,language))
+                    direct={k:np.asarray(v).copy() for k,v in direct.items()}
+                    setup(model,contract["seed"],getattr(backend,"policy",None))
+                official=cfg["phase"]=="official-sync"
+                pred=recorder.call(obs,language,(lambda o,t:reference_inputs(model,o,t)) if official and seq>1 else prepare,invoke,convert)
+                if seq==1 and official:
+                    with np.load(ep/"model/00001.npz",allow_pickle=False) as payload:
+                        for key,value in direct.items(): identical(value,payload["native/"+key],key)
+                    identical(canonical(model,direct,spec.chunk_size),pred,"official fixed observation")
+                    output(ep/"fixed-comparison.json",dict(status="PASS",keys=sorted(direct)))
+                send(ch,dict(sequence=seq,canonical=pred.tolist(),instance=instance))
+            else:
+                raise ValueError("unknown command")
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("config",type=Path);p.add_argument("fd",type=int)
+    a=p.parse_args()
+    run(read(a.config),a.fd)

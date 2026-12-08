@@ -1,0 +1,150 @@
+{
+  "pi05": {
+    "source": "gs://openpi-assets/checkpoints/pi05_libero/",
+    "objects": [
+      {
+        "name": "checkpoints/pi05_libero/assets/physical-intelligence/libero/norm_stats.json",
+        "generation": "1757354341826612",
+        "size": "1914",
+        "md5Hash": "A9ECp3wKo0Ovv3VpyXu8ug=="
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/_METADATA",
+        "generation": "1757354341847223",
+        "size": "23493",
+        "md5Hash": "h87nNUGOGM+SlQTXZuiH5w=="
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/_sharding",
+        "generation": "1757354341829429",
+        "size": "17952",
+        "md5Hash": "uQbKjd0yzEAsRluwGbXx7g=="
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/array_metadatas/process_0",
+        "generation": "1757354341837422",
+        "size": "9062",
+        "md5Hash": "6L3QQHzl7m1hSqp/D9Ilrw=="
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/d/98a77a52a8eb845ae4830eb7fe983979",
+        "generation": "1757354341898666",
+        "size": "42307",
+        "md5Hash": "yR0NA7yotjSH8i6fOWmjEQ=="
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/manifest.ocdbt",
+        "generation": "1757354341840925",
+        "size": "120",
+        "md5Hash": "ScBVzgi9/ARq6oxG/2fzaw=="
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/ocdbt.process_0/d/0eaaecefaa9720d30a32cc56e65fd345",
+        "generation": "1757354342041664",
+        "size": "2449323387"
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/ocdbt.process_0/d/155391c1cbf93a1be16266de052e5b48",
+        "generation": "1757354341926731",
+        "size": "2307885530"
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/ocdbt.process_0/d/2b6985f48e9da86f68627a7608c5bc25",
+        "generation": "1757354341840735",
+        "size": "1077",
+        "md5Hash": "9FWQ08KGmJK/8T7dQ0vkQg=="
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/ocdbt.process_0/d/475fab3ee8821662585a8cde3eb32e22",
+        "generation": "1757354341938583",
+        "size": "2150232827"
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/ocdbt.process_0/d/6c54da5a6f62c20a09c0f3f8c3329e00",
+        "generation": "1757354341906218",
+        "size": "1608436908"
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/ocdbt.process_0/d/896bf93c5cf2e8ddd274a6ea0a2feec0",
+        "generation": "1757354341915025",
+        "size": "2240080987"
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/ocdbt.process_0/d/bc613ff288a162563e622d01bb60622a",
+        "generation": "1757354341886074",
+        "size": "217",
+        "md5Hash": "wenKw3gyf+/fW/vslaBp7Q=="
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/ocdbt.process_0/d/bda87d9791f23df771cd2d15293780cc",
+        "generation": "1757354341848154",
+        "size": "2926522",
+        "md5Hash": "vYZMwVn2STx4dPZljLmW3Q=="
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/ocdbt.process_0/d/efbb46173882cb35ed41ffe0c2db8a5e",
+        "generation": "1757354341921326",
+        "size": "1680102856"
+      },
+      {
+        "name": "checkpoints/pi05_libero/params/ocdbt.process_0/manifest.ocdbt",
+        "generation": "1757354341843968",
+        "size": "322",
+        "md5Hash": "+aR0apS1rB7YibqQ1VVA7w=="
+      }
+    ],
+    "bytes": 12439085481
+  },
+  "cosmos_policy": {
+    "source": "https://huggingface.co/nvidia/Cosmos-Policy-LIBERO-Predict2-2B",
+    "revision": "cb689ec0e3347c13667d70a78a3447388f5c3bb8",
+    "files": [
+      {
+        "rfilename": ".gitattributes",
+        "blobId": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+        "size": 1519
+      },
+      {
+        "rfilename": "Cosmos-Policy-LIBERO-Predict2-2B.pt",
+        "blobId": "bf3cd353481787c52f4ca62cabe0048bab43e983",
+        "size": 3913017345,
+        "lfs": {
+          "sha256": "8818528d8c9150cda0ddf8c711b0f221b21dac8ac379bd26d5690235954d33e2",
+          "size": 3913017345,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "README.md",
+        "blobId": "ec0a0b5e7f562e503f21f1a5f500921f44fbc4e8",
+        "size": 11233
+      },
+      {
+        "rfilename": "config.json",
+        "blobId": "d0b18b71a3c6ccb198b24d7334d7783f0173db1b",
+        "size": 1354
+      },
+      {
+        "rfilename": "libero_dataset_statistics.json",
+        "blobId": "812c6ca60cf8e5bd8b55186b4fbac220c994bf42",
+        "size": 2372
+      },
+      {
+        "rfilename": "libero_t5_embeddings.pkl",
+        "blobId": "37b7085c7e63e2d9290eeb99948e42190e74b77e",
+        "size": 41957938,
+        "lfs": {
+          "sha256": "8a03499676c6c196127c577144b9fd09bb02c30f9caf058adbcef09bb99ad8f5",
+          "size": 41957938,
+          "pointerSize": 133
+        }
+      }
+    ],
+    "bytes": 3954991761
+  },
+  "gr00t_n16": {
+    "status": "BLOCKED",
+    "reason": "No reviewed N1.6 LIBERO_PANDA fine-tune provenance",
+    "bytes": null
+  }
+}

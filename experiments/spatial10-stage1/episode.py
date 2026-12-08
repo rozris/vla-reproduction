@@ -1,0 +1,84 @@
+"""Native50 LIBERO episode with an independently persistent receiver log."""
+import json
+import random
+import uuid
+from pathlib import Path
+import numpy as np
+import paths
+from batch import output
+from design import CLOCK,MODELS,digest,sampling
+from fifo import evaluate
+from inventory import sha
+from native_trace import save
+from beyond_eval.serving.protocol import RAW_KEYS,validate_actions
+
+
+def rpc(ch, **msg):
+    ch.write(json.dumps(msg).encode()+b"\n")
+    ch.flush()
+    line=ch.readline()
+    if not line: raise RuntimeError("model process disconnected")
+    return json.loads(line)
+
+
+class InterruptedAttempt(RuntimeError):
+    pass
+
+
+def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False):
+    from physics import Physics,stabilize,digest as state_hash
+    from beyond_eval.environment import create_libero_env
+    from libero.libero import benchmark
+    model=config["model"]; h=MODELS[model]
+    k=5 if phase=="official-sync" and model=="pi05" else h
+    suite=benchmark.get_benchmark_dict()["libero_spatial"]()
+    item=suite.get_task(task);initial=suite.get_task_init_states(task)[0]
+    cond=dict(**CLOCK,model=model,policy="fifo",H=h,K=k,p=p,L=(k*p+99)//100,delta_pct=0,task=task,trial=0)
+    pins=config["contracts"]
+    cond.update(initial=state_hash(initial),normalization=sha(Path(pins["normalization"])))
+    cond["sampling"]=sampling(cond,cond["initial"],sha(Path(pins["checkpoint"])),sha(Path(pins["sampling"])))
+    root.mkdir()
+    env=None
+    try:
+        random.seed(7);np.random.seed(7)
+        env,language=create_libero_env(item,resolution=256)
+        obs=stabilize(env,initial)
+        world=Physics(env)
+        cfg=dict(conditions=cond,cell_id=digest(cond),attempt_id=uuid.uuid4().hex,server_instance=instance,
+                 phase=phase,model=model,H=h,language=language,start_state=world.telemetry(),contracts=pins)
+        cfg.update(rpc(ch,command="begin",episode=str(root),config=cfg))
+        output(root/"configuration.json",cfg)
+        seq=0
+        def predict(obs,rid):
+            nonlocal seq
+            seq+=1
+            wire={key:np.array(obs[key],copy=True) for key in RAW_KEYS}
+            save(root/f"sent-{seq:05}.npz",wire)
+            reply=rpc(ch,command="predict")
+            if reply["instance"]!=instance or reply["sequence"]!=seq: raise ValueError("unexpected response")
+            chunk=validate_actions(reply["canonical"],h)
+            name=f"{seq:05d}"
+            pin=save(root/(name+".npz"),dict(**wire,canonical=chunk))
+            output(root/(name+".json"),dict(**{k:cfg[k] for k in ("cell_id","attempt_id","server_instance","model","language")},
+                   sequence=seq,ordinal=seq if seq<=2 else seq-2,role="warmup" if seq<=2 else "policy",receiver_sha256=pin))
+            if interrupt and seq==3:raise InterruptedAttempt("diagnostic interruption after first policy response")
+            return chunk[:k]
+        for i in range(2):predict(obs,i)
+        with (root/"events.jsonl").open("x") as log:
+            def record(kind,row):
+                row={k:(v.tolist() if isinstance(v,np.ndarray) else v) for k,v in row.items()
+                     if k not in ("observation","canonical")}
+                print(json.dumps(dict(kind=kind,**row),allow_nan=False),file=log,flush=True)
+            if k==5:
+                # Dedicated official-client diagnostic executes the first five of ten.
+                from official_fifo import evaluate as runner
+            else: runner=evaluate
+            result=runner(world,predict,record,k=k,p=p,extra_capture=extra)
+        output(root/"terminal.json",result)
+        rpc(ch,command="verify")
+        return result
+    except Exception as e:
+        output(root/"invalid.json",dict(reason=repr(e)))
+        raise
+    finally:
+        if env is not None:env.close()
