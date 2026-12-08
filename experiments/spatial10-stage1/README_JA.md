@@ -19,7 +19,7 @@ STATE=$(mktemp -d "$BASE/h100-state/stage1.XXXXXXXX")
 export PYTHONPATH="$TREE/openvla-oft:$TREE/LIBERO"
 export LIBERO_CONFIG_PATH="$BASE/h100-state/libero-config" PYTHONDONTWRITEBYTECODE=1
 CUDA_VISIBLE_DEVICES='' "$SIM" -m unittest discover -v
-"$SIM" profile.py "$BASE" "$STATE" "$STATE/profile.json"
+"$SIM" make_profile.py "$BASE" "$STATE" "$STATE/profile.json"
 "$SIM" batch.py plan --phase design --output "$STATE/design.json"
 git -C "$REPO" worktree add --detach "$STATE/old-h12" 433270b7cd6d1f69588c878d9d845e0e5d523b1a
 ```
@@ -53,7 +53,7 @@ mkdir -p "$STATE/$MODEL"
   --approved-source-sha256 "$LAB_APPROVED_SOURCE_SHA256"
 ```
 
-依存導入も個別の許可後に実行する。profile.pyが示す各upstreamパスに固定SHAの公式checkoutを用意する。π0.5/GR00Tは公式uv環境、Cosmosは公式Docker環境に依存する。研究室で承認済みのユーザー領域venv相当の環境を使用する。別案として、承認済みローカルwheelhouse（モデル依存・pipを含む）とハッシュ付きlockがある場合は以下で新規venvを作成できる。共通の動作確認済みH100 lockは未取得。
+依存導入も個別の許可後に実行する。make_profile.pyが示す各upstreamパスに固定SHAの公式checkoutを用意する。π0.5/GR00Tは公式uv環境、Cosmosは公式Docker環境に依存する。研究室で承認済みのユーザー領域venv相当の環境を使用する。別案として、承認済みローカルwheelhouse（モデル依存・pipを含む）とハッシュ付きlockがある場合は以下で新規venvを作成できる。共通の動作確認済みH100 lockは未取得。
 
 ```bash
 ./env_setup.sh "$MODEL" "$MODEL_BASE_PYTHON" "$STATE/$MODEL/venv" "$WHEELHOUSE" "$HASHED_LOCK" "$LAB_APPROVED_LOCK_SHA256"

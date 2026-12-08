@@ -30,7 +30,21 @@ def server(configpath,out):
             child.close()
             try:
                 with parent.makefile("rwb") as ch:
-                    instance=json.loads(ch.readline())["instance"]
+                    ready = ch.readline()
+                    if not ready:
+                        try:
+                            status = proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.terminate()
+                            try:
+                                status = proc.wait(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                proc.kill()
+                                status = proc.wait()
+                        raise RuntimeError(
+                            f"Model startup EOF (exit code {status}); model log: {Path(log.name).resolve()}"
+                        )
+                    instance=json.loads(ready)["instance"]
                     yield ch,instance
             finally:
                 parent.close()
