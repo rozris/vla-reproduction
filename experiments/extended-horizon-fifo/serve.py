@@ -148,13 +148,7 @@ def main():
             raise ValueError("served head or normalization differs from fixed-observation gate")
     quantization = getattr(model.config, "quantization_config", None)
     if hasattr(quantization, "to_dict"):
-        horizon = plan["generated_horizon"]
-    proof = configure(backend, horizon)
-    if not args.load_only:
-        prior = read(Path(plan["compatibility_root"]) / "h12/policy_metadata.json")
-        if proof["weights"] != prior["horizon_proof"]["weights"] or backend.cfg.unnorm_key != prior["unnorm_key"]:
-            raise ValueError("served head or normalization differs from fixed-observation gate")
-    quantization = quantization.to_dict()
+        quantization = quantization.to_dict()
     metadata = dict(
         protocol_version=VERSION,
         action_space=ACTION_SPACE,

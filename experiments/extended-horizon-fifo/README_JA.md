@@ -31,29 +31,46 @@ OFT="$BASE/.venv-oft-h100/bin/python"
 OUT=$(mktemp -d "$RUNS/h12-${REV:0:12}-XXXXXXXX")
 A1="$OUT/a1"; mkdir "$A1"
 export PYTHONHASHSEED=7 CUDA_VISIBLE_DEVICES=0
-quota -s; df -h "$OUT"; nvidia-smi
+show_space() {
+  df -h "$OUT"
+  if command -v quota >/dev/null && quota -s; then
+    return 0
+  fi
+  echo '個人quotaを取得できません。dfの空きは共有FS全体の値です。'
+}
+show_space
+nvidia-smi
 "$SIM" -m unittest discover -s "$EXP" -p "test_*.py"
 COMMON=(--suite libero_spatial --compatibility-root "$A1" --base "$BASE")
 "$SIM" "$EXP/launch.py" "${COMMON[@]}" --output "$OUT/smoke" --phase smoke > "$OUT/design.json"
 "$SIM" "$EXP/launch.py" "${COMMON[@]}" --output "$OUT/study" --phase study
 ```
 
-A1用に保存済みH8エピソードを動画で確認し、出力を見る前に各Task最低10個の相異なる観測を固定する。`$OUT/selection.json` は次の形式の配列。episodeはconfiguration.jsonとtrace/を含む絶対パス。requestはCSV request_id（1始まり）。stageはinitial、before（把持前）、grasp（把持中）、move（移動中）。把持の意味は人が確認する。
+### Task 0・6の固定観測を選ぶ
 
-```json
-[{"episode":"/absolute/path/to/task0-trial0-episode","request":1,"stage":"initial"}]
-```
+動画が保存されている既存H8 Spatial aligned-tail Studyの完了markerから、観測と動画の対応表を作る。対象はTask 0・6、trial 0〜9。H12出力を確認する前に選ぶ。
 
 ```bash
+"$SIM" "$EXP/select_observations.py" list "$TAIL" "$OUT/candidates.tsv"
+```
+
+1. 各Taskでtrial 0から順に、表のepisodeにある `physics.mp4` を開く。`video_s` の前後をコマ送りし、`trace/action_trace.csv` の `completed`、`applied` のグリッパ指令、`state_after` の手先・対象物位置を突き合わせる。動画の第1フレームは最初のAction終了状態なので、境界nは0始まりのフレームn−1。n=0には動画フレームがなく、表のsnapshot列のNPZにある `agentview_image` と `robot0_eye_in_hand_image` で確認する。
+2. 選択する行のstage列だけを編集する。各Taskの目安はS0を1件（initial）、接近中3件（before）、対象を把持している区間3件（grasp）、保持して運搬する区間3件（move）。閉指指令だけで把持成立と判定しない。曖昧な行は空欄にし、足りない区間を次のtrialから補う。
+3. TSVを保存し、以下で選択リストと固定corpusを作る。各Taskで4段階がそろい、異なる観測SHAが10個以上あることを既存のfreeze処理が検証する。元のエピソードと動画は読み取り専用で使う。
+
+```bash
+"$SIM" "$EXP/select_observations.py" export "$OUT/candidates.tsv" "$OUT/selection.json"
 "$SIM" "$EXP/compatibility.py" "$OUT/selection.json" "$A1/corpus.json"
 # GPU0占有許可・空きを確認。2プロセスは逐次実行。
 for H in 8 12; do
   "$OFT" "$EXP/serve.py" --plan "$OUT/design.json" --manifest "$BASE/h100-state/spatial-checkpoint-01.json" \
     --output-dir "$A1/h$H" --gpu-authorized --load-only --corpus "$A1/corpus.json" --horizon "$H"
 done
+sha256sum "$A1/corpus.json" "$A1"/h{8,12}/compatibility.json
 "$SIM" "$EXP/launch.py" "${COMMON[@]}" --output "$OUT/smoke" --phase smoke --execute --gpu-authorized
 "$SIM" "$EXP/report.py" "$OUT/smoke" "$OUT/smoke-report"
-du -sh "$OUT"/{a1,smoke}; quota -s
+du -sh "$OUT"/{a1,smoke}
+show_space
 # 6件の監査・容量をレビュー後に実行
 "$SIM" "$EXP/launch.py" "${COMMON[@]}" --output "$OUT/study" --phase study --smoke-run "$OUT/smoke" --execute --gpu-authorized
 "$SIM" "$EXP/report.py" "$OUT/study" "$OUT/study-report" --references "$RUNS"
