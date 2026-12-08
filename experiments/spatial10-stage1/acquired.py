@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import urllib.parse
 import urllib.request
+import paths
 from inventory import read,sha
 from batch import check,output
 from manifest import create

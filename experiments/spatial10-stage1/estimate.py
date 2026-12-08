@@ -2,6 +2,7 @@
 import argparse
 import math
 from pathlib import Path
+import paths
 from inventory import read
 from smoke import disk_bytes
 
