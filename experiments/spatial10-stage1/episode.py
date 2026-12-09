@@ -65,6 +65,8 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False):
         cfg=dict(conditions=cond,cell_id=digest(cond),attempt_id=uuid.uuid4().hex,server_instance=instance,
                  runtime_assets=config.get("runtime_assets",{}), runtime_env=config.get("runtime_env",{}),
                  phase=phase,model=model,H=h,language=language,start_state=world.telemetry(),contracts=pins)
+        if model=="gr00t_n16":
+            cfg.update({k:config[k] for k in ("checkpoint_dir","upstream","gr00t_provenance_review","gr00t_review_sha256")})
         cfg.update(rpc(ch,command="begin",episode=str(root),config=cfg))
         output(root/"configuration.json",cfg)
         seq=0

@@ -58,6 +58,19 @@ def nested_assets(value):
 
 def validate(c):
     model=c["model"]
+    if model=="gr00t_n16":
+        from gr00t_contract import provenance
+        provenance(c)
+        items=c["runtime_assets"]
+        check({"eagle_processor","upstream_lock"}<=items.keys(),"missing GR00T processor/lock assets")
+        assets(items)
+        checkout=Path(c["upstream"])
+        eagle=checkout/"gr00t/model/modules/nvidia/Eagle-Block2A-2B-v2"
+        expected={str(f.resolve()) for f in eagle.rglob("*") if f.is_file() and "__pycache__" not in f.parts}
+        actual={str(Path(r["path"]).resolve()) for r in items["eagle_processor"].values()}
+        check(expected and expected==actual and Path(items["upstream_lock"]["path"])==checkout/"uv.lock",
+              "GR00T loaded assets differ from approved files")
+        return
     if model not in ("cosmos_policy","pi05"):return
     items=c["runtime_assets"]
     assets(items)

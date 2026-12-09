@@ -121,6 +121,7 @@ def main():
     p.add_argument("mode",choices=["inspect","run"]);p.add_argument("spec",type=Path)
     p.add_argument("--approved-spec-sha256");p.add_argument("--out",type=Path)
     p.add_argument("--only",choices=["pi05","gr00t_n16","cosmos_policy","oft"])
+    p.add_argument("--full",action="store_true",help="verify actual files, pins and runtime locks during CPU inspection")
     a=p.parse_args();s=read(a.spec)
     if a.mode=="run":
         check(s.get("approved_scope")== (a.only or "all"),"authorization scope mismatch")
@@ -128,7 +129,7 @@ def main():
         check(not subprocess.check_output(["git","-C",paths.ROOT,"status","--porcelain"]),"dirty execution tree")
     selected=None if a.only is None else {a.only}
     if a.mode=="run":check(a.approved_spec_sha256==sha(a.spec),"explicit approved spec SHA required")
-    estimates=inspect(s,a.mode=="run",selected)
+    estimates=inspect(s,a.full or a.mode=="run",selected)
     print(estimates,flush=True)
     if a.mode=="inspect":return
     out=a.out.resolve()

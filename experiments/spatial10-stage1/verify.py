@@ -98,7 +98,7 @@ def verify_episode(ep,conditions,phase):
     require(hello["runtime_assets_digest"]==digest(cfg.get("runtime_assets",{})),"runtime assets")
     if cfg.get("runtime_assets") or phase=="study":
         require(hello["runtime_env"]==local.environment(cfg),"runtime environment")
-        if cfg["model"] in ("pi05","cosmos_policy"):local.validate(cfg)
+        if cfg["model"] in ("pi05","cosmos_policy","gr00t_n16"):local.validate(cfg)
     result=read(ep/"terminal.json")
     import json
     events=[json.loads(line) for line in (ep/"events.jsonl").read_text().splitlines()]
@@ -119,6 +119,10 @@ def verify_episode(ep,conditions,phase):
                 require(set(hashes)=={"python","numpy","torch_cpu","torch_cuda0"} and
                         all(len(h)==64 and all(c in "0123456789abcdef" for c in h) for h in hashes.values()),
                         "Cosmos actual RNG evidence")
+        if cfg["model"]=="gr00t_n16":
+            probe=read(ep/f"gr00t-{seq:05d}.json")
+            require(probe["sequence"]==seq and probe["generated"]["shape"][:2]==[1,16] and probe["inputs"]
+                    and probe["input_float_dtypes"]==["torch.bfloat16"] and probe["parameter_dtypes"]==["torch.bfloat16"] and probe["steps"]==4,"GR00T model boundary")
         logs.append(meta)
         if seq>2: chunks.append(chunk)
     validate_trace(logs,conditions["sampling"],cfg["initial_rng"])

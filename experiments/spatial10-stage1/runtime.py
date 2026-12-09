@@ -82,6 +82,9 @@ def equivalent(a,b):
         with np.load(file,allow_pickle=False) as x,np.load(other,allow_pickle=False) as y:
             if set(x)!=set(y):raise ValueError("restart fields")
             for k in x:identical(x[k],y[k],k)
+        if ca["model"]=="gr00t_n16":
+            trace=f"gr00t-{file.stem}.json"
+            if read(a/trace)!=read(b/trace):raise ValueError("effective GR00T tensors differ")
         left,right=(read(f.with_suffix(".json")) for f in (file,other))
         if any(left[k]!=right[k] for k in ("before","after","group","ordinal","role")):
             raise ValueError("restart RNG")
@@ -95,6 +98,9 @@ def run(configpath,out):
     c=read(configpath);m=c["model"]
     home=out/m
     home.mkdir()
+    if m=="gr00t_n16":
+        from gr00t_probe import fixed_probe
+        fixed_probe(configpath,home)
     with (home/"progress.jsonl").open("x") as log:
         def trial(ch,instance,t,p,phase,label,extra=False):
             print(f"{m} {label}",flush=True)

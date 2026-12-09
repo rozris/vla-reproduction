@@ -144,3 +144,5 @@ OUT="$BASE/h100-runs/cosmos-stage1-$REV-$(date +%Y%m%d-%H%M%S)"
 起動時にLIBERO重みmanifest、ファイル一覧、VAEのmanifest・revision・実体を照合する。T5をOUT内のワーカー固有ディレクトリに複製し、公式キャッシュのlockをそこに作る。未登録の指示は推論前に停止する。正常終了時に元ファイルとコピーを再検査する。各要求の cosmos-NNNNN.json に記録する fixed_seed_digest は毎要求seed=7の設定識別子で、actual_before/actual_after はPython・NumPy・Torch CPU・可視GPU0それぞれの実状態SHA。公式同期の初回は比較用推論も含む区間。cuDNN設定は各要求の推論後に照合する。診断runの性能値は正式Smokeの測定値に転記しない。
 
 π0.5用の既存profileを移行する場合は、新しいprofileのmodels.pi05.runtime_assetsに autotuning / ptxas / libdevice / tokenizer の4役を登録する。各葉を `{"path":"/absolute/file","bytes":実サイズ,"sha256":"承認済みSHA"}` とし、複数ファイルは名前でネストする。既存のsampling・normalization契約内のpath/sha256レコードも再帰照合する。runtime_envには実際の承認済みXLA_FLAGS等を記載する。新しいSHAの承認が必要。重み・既存venvを更新する必要はない。
+
+GR00Tの候補照合・生成Hゲート・専用worktreeの実行手順は [GR00T_JA.md](GR00T_JA.md) を参照。

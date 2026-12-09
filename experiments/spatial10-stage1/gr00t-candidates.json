@@ -1,0 +1,473 @@
+{
+  "TJ-chen/GR00T-N1.6-LIBERO-Spatial": {
+    "source": "https://huggingface.co/TJ-chen/GR00T-N1.6-LIBERO-Spatial",
+    "revision": "94cd87ad49fad958ad86a1c6b164fc02be24f729",
+    "files": [
+      {
+        "rfilename": ".gitattributes",
+        "blobId": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+        "size": 1519
+      },
+      {
+        "rfilename": "README.md",
+        "blobId": "c45d463179f0af98edd139c0ac807fad828ae975",
+        "size": 918
+      },
+      {
+        "rfilename": "config.json",
+        "blobId": "4357a8edfcf080c80beaee90f6fc0ea0bad73a20",
+        "size": 1839
+      },
+      {
+        "rfilename": "embodiment_id.json",
+        "blobId": "32b3a253eb50c40bde24c3a0c013073b10757bdc",
+        "size": 172
+      },
+      {
+        "rfilename": "experiment_cfg/conf.yaml",
+        "blobId": "ff2256ccafbe72281f286121f696ef5ee8cb4761",
+        "size": 5603
+      },
+      {
+        "rfilename": "experiment_cfg/config.yaml",
+        "blobId": "b611ec06196d38c1bdfc687d63288e9b1b392595",
+        "size": 6419
+      },
+      {
+        "rfilename": "experiment_cfg/dataset_statistics.json",
+        "blobId": "369c2072bca8935b98bb8be824e7d340f28a166a",
+        "size": 5298
+      },
+      {
+        "rfilename": "experiment_cfg/final_model_config.json",
+        "blobId": "546b4c37891d2641237c7ac1a1df7afa124be809",
+        "size": 1442
+      },
+      {
+        "rfilename": "experiment_cfg/final_processor_config.json",
+        "blobId": "ef56dc466e65e45c6804dcbe956d992fe877d21c",
+        "size": 175871
+      },
+      {
+        "rfilename": "model-00001-of-00002.safetensors",
+        "blobId": "25f8034079c0a2c78ca3089184830d246d98e6e7",
+        "size": 4991091456,
+        "lfs": {
+          "sha256": "e78feb2450dcb984fd439d6adc939ccf98c428bc6937acddf3e798897721efbc",
+          "size": 4991091456,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "model-00002-of-00002.safetensors",
+        "blobId": "2f2f168cf1dd4e39986f9cb5b40127e73bc4e5de",
+        "size": 1582283096,
+        "lfs": {
+          "sha256": "aa578143cb108e5eafb3e4b327fe0e6df8a89a9dc86f218c06b1e666b490b137",
+          "size": 1582283096,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "model.safetensors.index.json",
+        "blobId": "bf83f5c1591d5d1cf6a2d6f71d45d89c0f0e2539",
+        "size": 121820
+      },
+      {
+        "rfilename": "processor_config.json",
+        "blobId": "ca6136a79a23a1707d163f8e231604e33bb5c34c",
+        "size": 12079
+      },
+      {
+        "rfilename": "rng_state_0.pth",
+        "blobId": "3018f9154d3645be944b2bee63324402b57d797a",
+        "size": 16389,
+        "lfs": {
+          "sha256": "65356d4163d559f0a2752643a524a066c4783ff199558d0d6c1b858a0f32e2be",
+          "size": 16389,
+          "pointerSize": 130
+        }
+      },
+      {
+        "rfilename": "rng_state_1.pth",
+        "blobId": "1dbfd87f9b9f11b2cdf47993871736ec6b909aa4",
+        "size": 16389,
+        "lfs": {
+          "sha256": "8ab5e56a28244a648cfe8c2d339d30f6b044a4df3356304439d80c635e1be86c",
+          "size": 16389,
+          "pointerSize": 130
+        }
+      },
+      {
+        "rfilename": "rng_state_2.pth",
+        "blobId": "284d385b5d001ea04adca57880a15b53add35795",
+        "size": 16389,
+        "lfs": {
+          "sha256": "4b09f0ccbe306b170ebe347e931f0bc401fa0375b064153833518c76915c2c66",
+          "size": 16389,
+          "pointerSize": 130
+        }
+      },
+      {
+        "rfilename": "rng_state_3.pth",
+        "blobId": "d21f3753033fb5a625622e462dfb9f12d0f09ff8",
+        "size": 16389,
+        "lfs": {
+          "sha256": "122d9e6564e30e6060b26fa8f7ddca2ce25aded5939e3b793e7094da8aa6d23a",
+          "size": 16389,
+          "pointerSize": 130
+        }
+      },
+      {
+        "rfilename": "rng_state_4.pth",
+        "blobId": "ea4fd39ecd0a1e744b806900af4e13c9bd4e9d16",
+        "size": 16389,
+        "lfs": {
+          "sha256": "97bfd5e0b556706c552285e221db9a7e3789d9910f88e3cd823f353394b171c3",
+          "size": 16389,
+          "pointerSize": 130
+        }
+      },
+      {
+        "rfilename": "rng_state_5.pth",
+        "blobId": "cd955fe39fe3e7119878009ebb77929a4568accf",
+        "size": 16389,
+        "lfs": {
+          "sha256": "b5d4f9efe3ac3914843090dd03ab311143697c0a8e51970e2d3eaa83926fd631",
+          "size": 16389,
+          "pointerSize": 130
+        }
+      },
+      {
+        "rfilename": "rng_state_6.pth",
+        "blobId": "cca290f99f7fd1d04f877392a45b0b49d1420db3",
+        "size": 16389,
+        "lfs": {
+          "sha256": "d8917434a69eb719ee0d6017f5b7b93b9dcde0354b74c7234450aea719afdada",
+          "size": 16389,
+          "pointerSize": 130
+        }
+      },
+      {
+        "rfilename": "rng_state_7.pth",
+        "blobId": "bb79fddbcf0d64f386a4bbbfb5fa06173f6d28fb",
+        "size": 16389,
+        "lfs": {
+          "sha256": "68ddaf6761b4003d73300cec53c6c2b7606f2cbea1837c1b70b754741d744595",
+          "size": 16389,
+          "pointerSize": 130
+        }
+      },
+      {
+        "rfilename": "statistics.json",
+        "blobId": "febe324b51005eec414cbc6cfbd12c66a2d88d21",
+        "size": 268145
+      },
+      {
+        "rfilename": "trainer_state.json",
+        "blobId": "3814e5fbd85c2959182ad278f310b187ee4630a3",
+        "size": 281224
+      },
+      {
+        "rfilename": "training_args.bin",
+        "blobId": "912d184f5232ff20061632e4d2d30174c0617ebc",
+        "size": 7697,
+        "lfs": {
+          "sha256": "c1137ae238f68944580d0f98dd4b1a9411d792d270ef58a77700ab9ea7ae7cfc",
+          "size": 7697,
+          "pointerSize": 129
+        }
+      },
+      {
+        "rfilename": "wandb_config.json",
+        "blobId": "f62997fef761ecf49a2649f7176b0f3fd26cb7d0",
+        "size": 78
+      }
+    ],
+    "bytes": 6574395788,
+    "gated": false,
+    "license": "apache-2.0"
+  },
+  "RLinf/RLinf-Gr00t-N1.6-SFT-Spatial": {
+    "source": "https://huggingface.co/RLinf/RLinf-Gr00t-N1.6-SFT-Spatial",
+    "revision": "e39614af19b50feebee0310a31665995ad68f4fd",
+    "files": [
+      {
+        "rfilename": ".gitattributes",
+        "blobId": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+        "size": 1519
+      },
+      {
+        "rfilename": "README.md",
+        "blobId": "7b95401dc46245ac339fc25059d4a56d90b4cde5",
+        "size": 31
+      },
+      {
+        "rfilename": "config.json",
+        "blobId": "4357a8edfcf080c80beaee90f6fc0ea0bad73a20",
+        "size": 1839
+      },
+      {
+        "rfilename": "embodiment_id.json",
+        "blobId": "9db6cf1b1236298d5de030192d4d9c3f1d143e4c",
+        "size": 191
+      },
+      {
+        "rfilename": "experiment_cfg/conf.yaml",
+        "blobId": "cf7b66350dc58ebd036de6255d3872576901af82",
+        "size": 5575
+      },
+      {
+        "rfilename": "experiment_cfg/config.yaml",
+        "blobId": "d03acc38a5801482a0624e590b63fb3b4a0071df",
+        "size": 6393
+      },
+      {
+        "rfilename": "experiment_cfg/dataset_statistics.json",
+        "blobId": "369c2072bca8935b98bb8be824e7d340f28a166a",
+        "size": 5298
+      },
+      {
+        "rfilename": "experiment_cfg/final_model_config.json",
+        "blobId": "546b4c37891d2641237c7ac1a1df7afa124be809",
+        "size": 1442
+      },
+      {
+        "rfilename": "experiment_cfg/final_processor_config.json",
+        "blobId": "76917f6e00d11cb13be1d4ec02952bbb7ac68441",
+        "size": 175923
+      },
+      {
+        "rfilename": "model-00001-of-00002.safetensors",
+        "blobId": "9e4d354edf068a9cdf6f1c753cd60396cc1ea230",
+        "size": 4990120184,
+        "lfs": {
+          "sha256": "95a152cca8d7f3fe9f2aeedfa0522c6ec81755e54f6249d8438ae93ff2c71283",
+          "size": 4990120184,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "model-00002-of-00002.safetensors",
+        "blobId": "0e42b2fc641a57c5f6c84c214fc0c00c95ff5e04",
+        "size": 4823190320,
+        "lfs": {
+          "sha256": "3038589327dd3cbc2472ca0b060fcabd7d76260b3bafa42584c716708916a7fb",
+          "size": 4823190320,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "model.safetensors.index.json",
+        "blobId": "7dccb8488b1e92c3f3ffe8188bbbc56c4470a16e",
+        "size": 121820
+      },
+      {
+        "rfilename": "processor_config.json",
+        "blobId": "ca6136a79a23a1707d163f8e231604e33bb5c34c",
+        "size": 12079
+      },
+      {
+        "rfilename": "statistics.json",
+        "blobId": "febe324b51005eec414cbc6cfbd12c66a2d88d21",
+        "size": 268145
+      },
+      {
+        "rfilename": "trainer_state.json",
+        "blobId": "4e1c8d226f1966285fa67fb10495f046d60dc0ac",
+        "size": 28464
+      },
+      {
+        "rfilename": "training_args.bin",
+        "blobId": "e8445107294dae05e6af4d89a6206edd05747d70",
+        "size": 5905,
+        "lfs": {
+          "sha256": "39e34fc40b10c2c8448bd1877da4fa332e5a0c1886ee9507e518cbf06a100b5d",
+          "size": 5905,
+          "pointerSize": 129
+        }
+      },
+      {
+        "rfilename": "wandb_config.json",
+        "blobId": "b8d7a50f7aa9f83c249126810c8fc4fdd19cd9b0",
+        "size": 73
+      }
+    ],
+    "bytes": 9813945201,
+    "gated": false,
+    "license": "apache-2.0"
+  },
+  "0xAnkitSingh/GR00T-N1.6-LIBERO": {
+    "source": "https://huggingface.co/0xAnkitSingh/GR00T-N1.6-LIBERO",
+    "revision": "d690a226ad06e81736786f56cf879d2ed1dd3f0f",
+    "files": [
+      {
+        "rfilename": ".gitattributes",
+        "blobId": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+        "size": 1519
+      },
+      {
+        "rfilename": "README.md",
+        "blobId": "147e6e9e1e60a577ad419bcdab63fb3efdc7e312",
+        "size": 2359
+      },
+      {
+        "rfilename": "config.json",
+        "blobId": "06e4fb31e6ac9b7412391f49c0b655cb5488f035",
+        "size": 1839
+      },
+      {
+        "rfilename": "embodiment_id.json",
+        "blobId": "32b3a253eb50c40bde24c3a0c013073b10757bdc",
+        "size": 172
+      },
+      {
+        "rfilename": "experiment_cfg/conf.yaml",
+        "blobId": "000018702654896a483fbebabfdec5420de6864b",
+        "size": 6149
+      },
+      {
+        "rfilename": "experiment_cfg/config.yaml",
+        "blobId": "87e2ad0f205bf04a56503570edccdf4cf0ab54a8",
+        "size": 7178
+      },
+      {
+        "rfilename": "experiment_cfg/dataset_statistics.json",
+        "blobId": "0eaee766f1807e0204483167ff3d525a20d6a49f",
+        "size": 5262
+      },
+      {
+        "rfilename": "experiment_cfg/final_model_config.json",
+        "blobId": "1926b6dd29160569af574175b9bb546db87348a4",
+        "size": 1442
+      },
+      {
+        "rfilename": "experiment_cfg/final_processor_config.json",
+        "blobId": "9a639644e98fadfbe433c37b5251b0c756ca6da4",
+        "size": 175866
+      },
+      {
+        "rfilename": "model-00001-of-00002.safetensors",
+        "blobId": "d744997a98344e9e3905b5fc6764480fc107b1c4",
+        "size": 4990126416,
+        "lfs": {
+          "sha256": "9485595f1d670a7f1993c33b2c56b8b0a198aa3f36bf97b97f80ee3841c8f92b",
+          "size": 4990126416,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "model-00002-of-00002.safetensors",
+        "blobId": "8c57f70e18137d8e7d713da1827bc1c167b6c9da",
+        "size": 4823190320,
+        "lfs": {
+          "sha256": "0b4bb656e342e4a4906482c353a3f735ebb41be2c4257ce58d0a169df05b7d0e",
+          "size": 4823190320,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "model.safetensors.index.json",
+        "blobId": "24b60b1fb62a442a5010264c62581b60955486f6",
+        "size": 121886
+      },
+      {
+        "rfilename": "processor_config.json",
+        "blobId": "ca6136a79a23a1707d163f8e231604e33bb5c34c",
+        "size": 12079
+      },
+      {
+        "rfilename": "statistics.json",
+        "blobId": "a0386e4304783033c5137707ca5c467bd8f00b3e",
+        "size": 268109
+      }
+    ],
+    "bytes": 9813920596,
+    "gated": false,
+    "license": "mit"
+  },
+  "nvidia/GR00T-N1.6-3B": {
+    "source": "https://huggingface.co/nvidia/GR00T-N1.6-3B",
+    "revision": "d0814e7ecb19202e7c8468b46098b0b7ef3a6d61",
+    "files": [
+      {
+        "rfilename": ".gitattributes",
+        "blobId": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+        "size": 1519
+      },
+      {
+        "rfilename": "EXPLAINABILITY.md",
+        "blobId": "16181b2c5d055c56a13ec93739565a48ab73500a",
+        "size": 2540
+      },
+      {
+        "rfilename": "LICENSE",
+        "blobId": "293c642500e9ea4f1035f43382b0e81875fd446c",
+        "size": 4063
+      },
+      {
+        "rfilename": "PRIVACY.md",
+        "blobId": "7c539b6bdde4cecedf6c1cca69ee2aaec59b71c5",
+        "size": 551
+      },
+      {
+        "rfilename": "README.md",
+        "blobId": "6b37152bd45810260cc1fb6713844a0c622ae314",
+        "size": 7758
+      },
+      {
+        "rfilename": "SAFETY_and_SECURITY.md",
+        "blobId": "57eb268176986c17e4a8e81163a896dff29e266d",
+        "size": 1102
+      },
+      {
+        "rfilename": "config.json",
+        "blobId": "7af1251826f275543cdfb9bafbce643474eec9de",
+        "size": 1818
+      },
+      {
+        "rfilename": "embodiment_id.json",
+        "blobId": "4177f449978082be2535fd43012538ce62454d64",
+        "size": 148
+      },
+      {
+        "rfilename": "model-00001-of-00002.safetensors",
+        "blobId": "d1457131daa0112ea81f367b7f4af4d49d216c78",
+        "size": 4991091456,
+        "lfs": {
+          "sha256": "9710d31d331b79cfa229fd23605ba9ad47e207cb0f4c7722fe0bacdc666c8326",
+          "size": 4991091456,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "model-00002-of-00002.safetensors",
+        "blobId": "1b17c27c2dfea9873bbcf26c4965471aabfe0050",
+        "size": 1582283096,
+        "lfs": {
+          "sha256": "eb79bbd7893068897cda18c86ed91064e92e20e356dea97bc398bf9c8bf2fa35",
+          "size": 1582283096,
+          "pointerSize": 135
+        }
+      },
+      {
+        "rfilename": "model.safetensors.index.json",
+        "blobId": "bf83f5c1591d5d1cf6a2d6f71d45d89c0f0e2539",
+        "size": 121820
+      },
+      {
+        "rfilename": "processor_config.json",
+        "blobId": "3399769ada2d2383c759f97e3692f11e7f9206d1",
+        "size": 9318
+      },
+      {
+        "rfilename": "statistics.json",
+        "blobId": "9782cc755fc6ec1aa87ec8762cf4dfa3f854ce99",
+        "size": 262849
+      }
+    ],
+    "bytes": 6573788038,
+    "gated": false,
+    "license": null
+  }
+}

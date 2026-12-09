@@ -39,7 +39,15 @@ def run(config, fd, *, local_t5=None):
         args.checkpoint=str(root/"Cosmos-Policy-LIBERO-Predict2-2B.pt")
         args.dataset_stats=str(root/"libero_dataset_statistics.json")
         args.text_embeddings=str(local_t5 or root/"libero_t5_embeddings.pkl")
+    if model=="gr00t_n16":
+        import torch
+        require(torch.cuda.device_count()==1 and torch.cuda.is_bf16_supported(),"GPU0 BF16 required")
+        a=torch.ones((2,2),device="cuda:0",dtype=torch.bfloat16)
+        require((a@a).tolist()==[[2.,2.],[2.,2.]],"BF16 kernel")
     backend=create_backend(args)
+    if model=="gr00t_n16":
+        from gr00t_contract import instrument
+        groot_trace=instrument(backend)
     if local_t5:
         import torch
         parameters=backend.model.parameters()
@@ -92,6 +100,7 @@ def run(config, fd, *, local_t5=None):
                     # Matched initial sampler state and identical wire observation.
                     direct=invoke(reference_inputs(model,obs,language))
                     direct={k:np.asarray(v).copy() for k,v in direct.items()}
+                    if model=="gr00t_n16":direct_inputs=digest(groot_trace["inputs"])
                     setup(model,contract["seed"],getattr(backend,"policy",None))
                 official=cfg["phase"]=="official-sync"
                 pred=recorder.call(obs,language,(lambda o,t:reference_inputs(model,o,t)) if official and seq>1 else prepare,invoke,convert)
@@ -100,6 +109,9 @@ def run(config, fd, *, local_t5=None):
                         for key,value in direct.items(): identical(value,payload["native/"+key],key)
                     identical(canonical(model,direct,spec.chunk_size),pred,"official fixed observation")
                     output(ep/"fixed-comparison.json",dict(status="PASS",keys=sorted(direct)))
+                if model=="gr00t_n16":
+                    if seq==1 and official:require(direct_inputs==digest(groot_trace["inputs"]),"effective inputs")
+                    output(ep/f"gr00t-{seq:05d}.json",dict(sequence=seq,**groot_trace))
                 if local_t5:
                     output(ep/f"cosmos-{seq:05d}.json",dict(sequence=seq,seed=7,
                            fixed_seed_digest=state(),actual_before=rng_before,actual_after=local.rng_state(),
@@ -116,7 +128,7 @@ if __name__=="__main__":
     cfg=read(a.config)
     local.offline_worker()
     if cfg["model"]=="cosmos_policy":
-        with local.cosmos_assets(cfg,a.config.parent) as t5:
+        with local.cosmos_assets(cfg,a.config.parent/"cosmos_policy") as t5:
             run(cfg,a.fd,local_t5=t5)
     else:
         local.validate(cfg)
