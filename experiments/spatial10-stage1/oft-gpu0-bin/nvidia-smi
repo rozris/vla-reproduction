@@ -1,0 +1,12 @@
+#!/bin/sh
+# Restrict legacy inventory and compute-PID queries in the OFT worker to GPU0.
+if [ "$1" = "-i" ]; then
+    [ "$2" = "0" ] || exit 2
+    shift 2
+fi
+case "$1" in
+    --query-gpu=*|--query-compute-apps=*) ;;
+    *) exit 2 ;;
+esac
+[ "$#" = 2 ] && [ "$2" = "--format=csv,noheader,nounits" ] || exit 2
+exec "${OFT_NVIDIA_SMI:?}" -i 0 "$@"

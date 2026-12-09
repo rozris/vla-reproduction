@@ -28,7 +28,7 @@ class A1(unittest.TestCase):
                 for h in (8,12):
                     folder=run/f"h{h}"
                     folder.mkdir()
-                    md={k:"fixture" for k in ("checkpoint_revision","checkpoint_manifest_sha256",
+                    md={k:"fixture" for k in ("quantization_config","checkpoint_revision","checkpoint_manifest_sha256",
                         "runtime_config_code_sha256","component_dtypes","unnorm_key","precision",
                         "load_in_4bit","numeric_settings","attention_implementation","chunk_size")}
                     md["runtime_inventory"]=dict(packages={},vcs_commits={},locks={})

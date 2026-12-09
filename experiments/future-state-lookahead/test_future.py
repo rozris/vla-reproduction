@@ -158,12 +158,12 @@ class Tests(unittest.TestCase):
 
     def test_corruption(self):
         with TemporaryDirectory() as tmp:
-            for fault in ("oracle", "sign", "origin", "order", "rng", "gain", "main", "skip"):
+            for fault in ("oracle", "oracle_state", "sign", "origin", "order", "rng", "gain", "main", "skip"):
                 root = Path(tmp) / fault
                 self.case(
                     root,
-                    mode="oracle" if fault == "oracle" else "gain_mismatch",
-                    d=0.0 if fault == "oracle" else -0.25,
+                    mode="oracle" if fault in ("oracle","oracle_state") else "gain_mismatch",
+                    d=0.0 if fault in ("oracle","oracle_state") else -0.25,
                 )
                 path = root / "events.jsonl"
                 rows = [json.loads(x) for x in path.read_text().splitlines()]
@@ -171,8 +171,8 @@ class Tests(unittest.TestCase):
                 def ev(kind):
                     return next(e for e in rows if e["kind"] == kind and e["n"] >= 4)
 
-                if fault == "oracle":
-                    target = root / "true-5.npz"
+                if fault in ("oracle","oracle_state"):
+                    target = root / ("true-5.npz" if fault=="oracle" else "true-state-5.npz")
                     np.savez(target, x=np.array([1e-16]))
                     pins = json.loads((root / "checksums.json").read_text())
                     pins[target.stem] = hashlib.sha256(target.read_bytes()).hexdigest()

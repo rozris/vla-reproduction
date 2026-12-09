@@ -14,6 +14,10 @@ from beyond_eval.serving.registry import MODELS
 
 
 def inspect(spec,verify,selected=None):
+    if selected=={"oft"}:
+        from oft_preflight import preflight
+        preflight(spec,verify)
+        return {}
     check(set(spec["models"])=={"pi05","gr00t_n16","cosmos_policy"},"three model profiles required")
     estimates={}
     envs=set()
@@ -98,7 +102,7 @@ def supervise(cmd,env,uuid,root,reserved,timeout,budget):
                     check(used<budget,"approved run storage budget reached")
                     last_size_check=time.monotonic()
                 time.sleep(2)
-            check(proc.returncode==0,f"Smoke failed; inspect {log.name}")
+            check(proc.returncode==0,f"Smoke exited {proc.returncode}; inspect {log.name}")
         finally:
             for sig in (signal.SIGTERM,signal.SIGKILL):
                 try:os.killpg(proc.pid,sig)
@@ -131,6 +135,9 @@ def main():
     if a.mode=="run":check(a.approved_spec_sha256==sha(a.spec),"explicit approved spec SHA required")
     estimates=inspect(s,a.full or a.mode=="run",selected)
     print(estimates,flush=True)
+    if selected=={"oft"}:
+        print(dict(episodes=72,a1_horizons=[8,12],storage=s.get("storage_estimate"),
+                   estimated_episode_wall_s=s.get("estimated_episode_wall_s"),timeout_s=s["timeout_s"]),flush=True)
     if a.mode=="inspect":return
     out=a.out.resolve()
     required=sum(x["trace_budget_bytes"] for x in estimates.values())+(s["oft_trace_budget_bytes"] if a.only in (None,"oft") else 0)

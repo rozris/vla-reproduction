@@ -31,6 +31,11 @@ def records(ep,oracle,wire_schema):
     require(not cfg.get("fixture") and not md.get("synthetic_fixture"),"fixture in study")
     contract={k:md[k] for k in ("model_id","checkpoint_revision","checkpoint_manifest_sha256",
                                  "unnorm_key","precision","load_in_4bit","compilation","component_dtypes")}
+    from inventory import PIN
+    require(md["model_id"]=="moojink/openvla-7b-oft-finetuned-libero-spatial" and
+            md["checkpoint_revision"]=="6d0231af0e48c5985f1ff86908f4674b84bc049b" and
+            md["checkpoint_manifest_sha256"]==PIN and md["precision"]=="bf16" and
+            md["load_in_4bit"] is False and md["chunk_size"]==8,"OFT model contract")
     req=[];actions=[]
     if oracle:
         require(cfg["schema"]=="future-state-v2" and cfg["predictor"]=="oracle","Oracle schema")
@@ -48,6 +53,13 @@ def records(ep,oracle,wire_schema):
                                ticks=e["ticks"],success=e["success"]))
             before=e["state"]
         result=read(ep/"episode.json"); outcome=[result["reason"],result["applied"]]
+        used=[r["rid"] for r in events("install")]
+        require(used==list(range(1,len(used)+1)) and len(used)==result["used_requests"] and
+                len(req)==result["issued"] and len(req)-len(used) in (0,1),"issued/installed counts")
+        if len(req)>len(used):
+            require(req[-1]["rid"]==len(req) and req[-1]["target"]==8*len(used)
+                    and req[-1]["target"]>=len(actions),"unapplied request target")
+        req=req[:len(used)]
         physical=result["physical_s"]
         clock=[cfg[k] for k in ("suite","seed","env_seed","control_ms","internal_ms","budget")]
     else:
@@ -56,6 +68,8 @@ def records(ep,oracle,wire_schema):
         def rows(name):
             with (ep/"trace"/name).open() as f:return list(csv.DictReader(f))
         for r in rows("inference_requests.csv"):
+            for field in ("snapshot","chunk"):
+                require(sha(ep/"trace"/r[field])==r[field+"_sha256"],"sync "+field+" digest")
             req.append(request(ep,cfg,int(r["request_id"]),int(r["capture_count"]),r["model_trace"],
                                arrays(ep/"trace"/r["snapshot"]),arrays(ep/"trace"/r["chunk"])))
         for r in rows("action_trace.csv"):

@@ -146,3 +146,5 @@ OUT="$BASE/h100-runs/cosmos-stage1-$REV-$(date +%Y%m%d-%H%M%S)"
 π0.5用の既存profileを移行する場合は、新しいprofileのmodels.pi05.runtime_assetsに autotuning / ptxas / libdevice / tokenizer の4役を登録する。各葉を `{"path":"/absolute/file","bytes":実サイズ,"sha256":"承認済みSHA"}` とし、複数ファイルは名前でネストする。既存のsampling・normalization契約内のpath/sha256レコードも再帰照合する。runtime_envには実際の承認済みXLA_FLAGS等を記載する。新しいSHAの承認が必要。重み・既存venvを更新する必要はない。
 
 GR00Tの候補照合・内部生成50／公式Policy出力16／実行16の契約・専用worktreeの実行手順は [GR00T_JA.md](GR00T_JA.md) を参照。
+
+OFT単独の旧資産照合、66件と追加capture 6件の実行、CPU再監査には専用手順を使う。[OFT Stage 1 手順](OFT_STAGE1_JA.md)

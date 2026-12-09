@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 HERE=Path(__file__).resolve().parent
 p=argparse.ArgumentParser()
-p.add_argument("op",choices=("plan","episode"))
+p.add_argument("op",choices=("plan","episode","audit"))
 p.add_argument("family",choices=("h8","h12","future"))
 p.add_argument("run",type=Path)
 p.add_argument("--base",type=Path)
@@ -35,6 +35,8 @@ if a.op=="plan":
     cfg["video"]=False
     if a.family=="future":cfg["cells"]=[dict(task=t,trial=0) for t in (0,1,6)]
     else:cfg.update(tasks=[0,1,6],episodes=9 if a.family=="h12" else 12)
+    from oft_preflight import validate_plan
+    validate_plan(cfg,a.family,a.predictor,a.p,a.delta)
     with (a.run/"plan.json").open("x") as f:json.dump(cfg,f)
 else:
     cfg=json.loads((a.run/"plan.json").read_text())
@@ -43,6 +45,16 @@ else:
         import episode as worker
     else:
         import run_episode as worker
+    if a.op=="audit":
+        if a.family=="future":
+            result=worker.audit(a.folder)
+            saved=a.folder/"audit.json"
+        else:
+            from audit import audit
+            result=audit(a.folder/"trace",a.p,220)
+            saved=a.folder/"trace/timing_audit.json"
+        if result!=json.loads(saved.read_text()):raise ValueError("disk audit differs")
+        sys.exit(0)
     if a.keep:
         evaluate=worker.evaluate
         def capture(*args,**kwargs):

@@ -21,6 +21,8 @@ def compare(old,new,old_tree,old_plan,new_plan):
     pin=sha(old/"corpus.json")
     require(pin==sha(new/"corpus.json"),"fixed corpus changed")
     evidence={str(p):sha(p) for p in (gate,old_plan,new_plan)}
+    new_gate=Path(__file__).resolve().parents[2]/"experiments/extended-horizon-fifo/gate.py"
+    evidence[str(new_gate)]=sha(new_gate)
     for h in (8,12):
         pairs=[]
         for root in (old,new):
@@ -31,7 +33,7 @@ def compare(old,new,old_tree,old_plan,new_plan):
                 evidence[str(p)]=sha(p)
             pairs.append((folder,md,report))
         (x,m,a),(y,n,b)=pairs
-        for k in ("checkpoint_revision","checkpoint_manifest_sha256","runtime_config_code_sha256","component_dtypes",
+        for k in ("quantization_config","checkpoint_revision","checkpoint_manifest_sha256","runtime_config_code_sha256","component_dtypes",
                   "unnorm_key","precision","load_in_4bit","numeric_settings","attention_implementation","chunk_size"):
             require(m[k]==n[k],k)
         for k in ("packages","vcs_commits","locks"):
@@ -42,7 +44,7 @@ def compare(old,new,old_tree,old_plan,new_plan):
         for i,(u,v) in enumerate(zip(a["cases"],b["cases"],strict=True)):
             require(u["signature"]==v["signature"] and u["hidden"]==v["hidden"],"A1 effective boundary")
             px,py=x/f"case-{i}.npz",y/f"case-{i}.npz"
-            with np.load(px) as left,np.load(py) as right:
+            with np.load(px,allow_pickle=False) as left,np.load(py,allow_pickle=False) as right:
                 require(set(left)==set(right),"A1 array fields")
                 for k in left: identical(left[k],right[k],k)
             evidence[str(px)]=sha(px);evidence[str(py)]=sha(py)
