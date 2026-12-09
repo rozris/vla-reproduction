@@ -49,7 +49,15 @@ def audit(out):
                         with np.load(root/f"fixed-A-{t}"/"model"/(name+".npz")) as a:
                             require(set(a)==set(z),"fixed field set")
                             for k in a:identical(a[k],z[k],k)
-                logs.append(read(ep/"model"/(name+".json")))
+                meta=read(ep/"model"/(name+".json"))
+                require(meta["sequence"]==seq and all(meta[k]==cfg[k] for k in
+                        ("server_instance","cell_id","attempt_id","model","language")), "fixed request identity")
+                if attempt=="B":
+                    prior=read(root/f"fixed-A-{t}"/"model"/(name+".json"))
+                    require(prior["server_instance"]!=meta["server_instance"] and
+                            all(prior[k]==meta[k] for k in ("cell_id","before","after","group","ordinal","role")),
+                            "independent fixed worker/RNG")
+                logs.append(meta)
             validate_trace(logs,cfg["conditions"]["sampling"],cfg["initial_rng"])
     require(read(root/"fixed-ab.json")==dict(status="PASS",tasks=[0,6],compared_requests=6),"fixed probe")
     require("InterruptedAttempt" in read(root/"interrupted/invalid.json")["reason"],"interruption")

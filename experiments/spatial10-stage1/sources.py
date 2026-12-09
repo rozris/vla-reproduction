@@ -22,9 +22,11 @@ def sources():
     repo="nvidia/Cosmos-Policy-LIBERO-Predict2-2B"
     rev=fetch("https://huggingface.co/api/models/"+repo)["sha"]
     hf=fetch(f"https://huggingface.co/api/models/{repo}/revision/{rev}?blobs=true")["siblings"]
+    candidates=json.loads(Path(__file__).with_name("gr00t-candidates.json").read_text())
+    groot=candidates["TJ-chen/GR00T-N1.6-LIBERO-Spatial"]
     return dict(pi05=dict(source="gs://openpi-assets/"+prefix,objects=items,bytes=sum(int(i["size"]) for i in items)),
                 cosmos_policy=dict(source="https://huggingface.co/"+repo,revision=rev,files=hf,bytes=sum(i["size"] for i in hf)),
-                gr00t_n16=dict(status="BLOCKED",reason="No reviewed N1.6 LIBERO_PANDA fine-tune provenance",bytes=None))
+                gr00t_n16=dict(groot,status="awaiting acquisition review"))
 
 
 if __name__=="__main__":

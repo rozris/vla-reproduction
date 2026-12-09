@@ -94,6 +94,12 @@ def verify_episode(ep,conditions,phase):
     for key, filename in [("immutable_checkpoint_contract_sha256","checkpoint"),("sampling_config_sha256","sampling")]:
         require(sha(Path(cfg["contracts"][filename]))==group[key],"model contract "+key)
     require(sha(Path(cfg["contracts"]["normalization"]))==conditions["normalization"],"normalization")
+    if cfg["model"]=="gr00t_n16":
+        from gr00t_contract import sampling_contract
+        contract=read(cfg["contracts"]["sampling"])
+        sampling_contract(contract)
+        require((conditions["H"],conditions["K"])==
+                (contract["policy_output_horizon"],contract["execution_chunk_size"]), "GR00T H/K")
     import local_runtime as local
     require(hello["runtime_assets_digest"]==digest(cfg.get("runtime_assets",{})),"runtime assets")
     if cfg.get("runtime_assets") or phase=="study":

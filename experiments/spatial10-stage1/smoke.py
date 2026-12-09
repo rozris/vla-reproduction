@@ -23,7 +23,7 @@ def inspect(spec,verify,selected=None):
         check(model==c["model"],"profile identity")
         check(c["upstream_sha"]==MODELS[model].revision,"upstream revision")
         if model=="gr00t_n16" and not Path(c["contracts"]["checkpoint"]).is_file():
-            raise ValueError("BLOCKED: GR00T N1.6 LIBERO_PANDA fine-tuned checkpoint has not been identified")
+            raise ValueError("BLOCKED: reviewed local GR00T checkpoint manifest missing")
         contract=read(c["contracts"]["checkpoint"])
         check(contract["model"]==model and contract["source"] and contract["files"],"checkpoint contract")
         check(not any(Path(k).is_absolute() or ".." in Path(k).parts for k in contract["files"]),"checkpoint filename")

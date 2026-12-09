@@ -32,7 +32,7 @@ git -C "$REPO" worktree add --detach "$STATE/old-h12" 433270b7cd6d1f69588c878d9d
 |---|---|---:|
 |π0.5|gs://openpi-assets/checkpoints/pi05_libero/、16 objectのgenerationを記録。コードは Physical-Intelligence/openpi、215abfb217dbac7d5f1273282331b9b1866c0479|12,439,085,481 byte|
 |Cosmos|nvidia/Cosmos-Policy-LIBERO-Predict2-2B、cb689ec0e3347c13667d70a78a3447388f5c3bb8。コードは NVlabs/cosmos-policy、18a2accadf4e7a3531e56754102af5a24d2316da|3,954,991,761 byte（stats・T5を含む）|
-|GR00T|NVIDIA/Isaac-GR00T、ead52833afbbf4243f8cd5e7664f48a94de03b19。HF検索にはTJ-chen等の第三者候補がある。対象fine-tuneの同一性は未確定|BLOCKED、容量未確定|
+|GR00T|NVIDIA/Isaac-GR00T、ead52833afbbf4243f8cd5e7664f48a94de03b19。第一検証候補はTJ-chen/GR00T-N1.6-LIBERO-Spatial、94cd87ad49fad958ad86a1c6b164fc02be24f729。採用レビュー・実機検証待ち|6,574,395,788 byte|
 |OFT|既存のBF16 Spatial checkpoint、既存OFT/sim venv、旧A1 corpus|既存資産を読む|
 
 重み2種だけで16,394,077,242 byte。別途、各モデルのvenv、wheelhouse、コンパイルキャッシュ、trace、旧A1再生出力が必要。管理者から個人割当の残量・GPU0のUUID・時間枠を得る。代表走行の保存上限は下記で見積もる。future、各モデル、A1を別に積み上げ、共有FSのfreeを個人割当として転記しない。
@@ -145,4 +145,4 @@ OUT="$BASE/h100-runs/cosmos-stage1-$REV-$(date +%Y%m%d-%H%M%S)"
 
 π0.5用の既存profileを移行する場合は、新しいprofileのmodels.pi05.runtime_assetsに autotuning / ptxas / libdevice / tokenizer の4役を登録する。各葉を `{"path":"/absolute/file","bytes":実サイズ,"sha256":"承認済みSHA"}` とし、複数ファイルは名前でネストする。既存のsampling・normalization契約内のpath/sha256レコードも再帰照合する。runtime_envには実際の承認済みXLA_FLAGS等を記載する。新しいSHAの承認が必要。重み・既存venvを更新する必要はない。
 
-GR00Tの候補照合・生成Hゲート・専用worktreeの実行手順は [GR00T_JA.md](GR00T_JA.md) を参照。
+GR00Tの候補照合・内部生成50／公式Policy出力16／実行16の契約・専用worktreeの実行手順は [GR00T_JA.md](GR00T_JA.md) を参照。
