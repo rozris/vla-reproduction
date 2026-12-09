@@ -25,7 +25,8 @@ if __name__=="__main__":
               "pinned reviewed source required")
         # Verify the small config objects before fetching any weight.
         import json
-        from gr00t_contract import configuration
+        from gr00t_contract import candidate,configuration
+        candidate(info)
         from huggingface_hub import hf_hub_download
         repo=info["source"].split("/")[-2:]
         def hub_file(name):

@@ -5,7 +5,7 @@ from pathlib import Path
 import paths
 from inventory import read,sha
 from batch import output
-from gr00t_contract import provenance
+from gr00t_contract import HORIZONS, provenance
 from local_runtime import validate
 
 def asset(path):
@@ -20,7 +20,7 @@ def build(template,state,review,remaining,timeout,budget,contracts_dir):
              gr00t_provenance_review=str(review),gr00t_review_sha256=sha(review),
              trace_budget_bytes=budget,venv_bytes=int(subprocess.check_output(["du","-sb",g/"venv"]).split()[0]))
     contracts_dir.mkdir()
-    output(contracts_dir/"sampling.json",dict(model="gr00t_n16",dtype="bfloat16",H=16,K=16,steps=4,
+    output(contracts_dir/"sampling.json",dict(model="gr00t_n16",dtype="bfloat16",H=16,K=16,**HORIZONS,steps=4,
            seed_contract="v1 SHA256 first 8 bytes big endian",warmups=2,reset_after_warmup=False))
     output(contracts_dir/"normalization.json",dict(processor=sha(g/"weights/processor_config.json"),
            statistics=sha(g/"weights/statistics.json"),embodiment="libero_panda",gripper="-sign(2*g-1)"))

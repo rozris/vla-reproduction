@@ -46,8 +46,9 @@ def run(config, fd, *, local_t5=None):
         require((a@a).tolist()==[[2.,2.],[2.,2.]],"BF16 kernel")
     backend=create_backend(args)
     if model=="gr00t_n16":
-        from gr00t_contract import instrument
-        groot_trace=instrument(backend)
+        from gr00t_contract import descriptor,instrument
+        from native_trace import save
+        groot_trace,groot_arrays=instrument(backend)
     if local_t5:
         import torch
         parameters=backend.model.parameters()
@@ -111,6 +112,8 @@ def run(config, fd, *, local_t5=None):
                     output(ep/"fixed-comparison.json",dict(status="PASS",keys=sorted(direct)))
                 if model=="gr00t_n16":
                     if seq==1 and official:require(direct_inputs==digest(groot_trace["inputs"]),"effective inputs")
+                    save(ep/f"gr00t-{seq:05d}.npz",groot_arrays)
+                    groot_trace["arrays"]={k:descriptor(v) for k,v in groot_arrays.items()}
                     output(ep/f"gr00t-{seq:05d}.json",dict(sequence=seq,**groot_trace))
                 if local_t5:
                     output(ep/f"cosmos-{seq:05d}.json",dict(sequence=seq,seed=7,

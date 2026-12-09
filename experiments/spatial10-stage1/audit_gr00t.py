@@ -11,7 +11,7 @@ from evidence import canonical,identical
 from sampling import validate_trace
 from verify import reference_inputs
 from verify import verify_episode
-from gr00t_contract import require
+from gr00t_contract import require,audit_request
 
 def audit(out):
     m="gr00t_n16"
@@ -36,6 +36,7 @@ def audit(out):
             cfg=read(ep/"configuration.json")
             logs=[]
             for seq in (1,2,3):
+                audit_request(ep,seq)
                 name=f"{seq:05d}"
                 with np.load(ep/f"sent-{name}.npz") as z:
                     inputs=reference_inputs(m,dict(z),cfg["language"])
@@ -44,6 +45,7 @@ def audit(out):
                     for key,value in inputs.items():identical(z["input/"+key],value,key)
                     identical(canonical(m,native,16),rx["canonical"],"fixed received")
                     if attempt=="B":
+                        require(read(ep/f"gr00t-{name}.json")==read(root/f"fixed-A-{t}"/f"gr00t-{name}.json"),"independent tensor evidence")
                         with np.load(root/f"fixed-A-{t}"/"model"/(name+".npz")) as a:
                             require(set(a)==set(z),"fixed field set")
                             for k in a:identical(a[k],z[k],k)

@@ -38,6 +38,8 @@ def fixed_probe(profile,home):
                     reply=rpc(ch,command="predict")
                     require(reply["sequence"]==seq and reply["instance"]==instance,"fixed receipt")
                     save(ep/f"received-{name}.npz",dict(canonical=np.asarray(reply["canonical"])))
+                    from gr00t_contract import audit_request
+                    audit_request(ep,seq)
                     with np.load(ep/"model"/(name+".npz")) as z:
                         native={k[7:]:z[k] for k in z if k.startswith("native/")}
                         identical(canonical("gr00t_n16",native,16),reply["canonical"],"fixed native result")

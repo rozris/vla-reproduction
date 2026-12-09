@@ -30,11 +30,12 @@ def create(model,root,source):
     revision=info.get("revision") or {k:r["generation"] for k,r in expected.items()}
     extra={}
     if model=="gr00t_n16":
-        from gr00t_contract import configuration
+        from gr00t_contract import candidate,configuration
+        candidate(info)
         configuration(read(root/"config.json"),read(root/"processor_config.json"))
         check(info["finetune_provenance"] and info["source_review"]["reviewer"].strip() and
               info["source_review"]["decision"]=="approved for acquisition","source review missing")
-        extra=dict(release="N1.6",embodiment="LIBERO_PANDA",finetune_provenance=info["finetune_provenance"])
+        extra=dict(license=info["license"],release="N1.6",embodiment="LIBERO_PANDA",finetune_provenance=info["finetune_provenance"])
     return dict(**extra,source=info["source"],model=model,revision=revision,reviewed_finetune=True,files=pins)
 
 if __name__=="__main__":
