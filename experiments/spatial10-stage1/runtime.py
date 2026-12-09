@@ -20,6 +20,8 @@ import numpy as np
 def server(configpath,out):
     c=read(configpath)
     env=dict(os.environ,MUJOCO_GL="glfw",PYTHONPATH=os.pathsep.join(map(str,[paths.ROOT/"openvla-oft",Path(c["upstream"])/"src",c["upstream"]])))
+    from local_runtime import environment
+    env.update(environment(c))
     env.pop("PYOPENGL_PLATFORM",None)
     with server_socket() as pair:
         parent,child=pair
@@ -46,6 +48,9 @@ def server(configpath,out):
                         )
                     instance=json.loads(ready)["instance"]
                     yield ch,instance
+                    parent.shutdown(socket.SHUT_WR)
+                    if proc.wait(timeout=30)!=0:
+                        raise RuntimeError(f"Worker final asset check failed: {log.name}")
             finally:
                 parent.close()
                 if proc.poll() is None:
@@ -113,7 +118,10 @@ def run(configpath,out):
             trial(ch,new,0,25,"fifo-smoke","alternate-prefix")
             trial(ch,new,6,50,"fifo-smoke","new-attempt")
             equivalent(home/"fifo-smoke-6-50",home/"new-attempt")
-        output(home/"comparisons.json",dict(restart=True,alternate_prefix=True,extra_capture=True))
+            equivalent(home/"restart",home/"new-attempt")
+        output(home/"comparisons.json",dict(restart=True,alternate_prefix=True,extra_capture=True,
+               compared_targets=["restart","new-attempt"],prefix_before_restart=[],
+               prefix_before_new_attempt=["restart","alternate-prefix"]))
 
 
 if __name__=="__main__":

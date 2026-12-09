@@ -65,6 +65,9 @@ def request(ep, seq, cfg):
         cmd=canonical(cfg["model"],{k[7:]:tx[k] for k in tx if k.startswith("native/")},cfg["H"])
         identical(tx["canonical"],cmd,"converted actions")
         identical(rx["canonical"],cmd,"received actions")
+        g=rx["canonical"][:,-1]
+        require(receipt.get("gripper")==dict(minimum=float(g.min()),maximum=float(g.max()),
+                outside_unit_range=int(((g < -1)|(g > 1)).sum())),"receiver gripper diagnostics")
     return meta,cmd
 
 
@@ -91,6 +94,11 @@ def verify_episode(ep,conditions,phase):
     for key, filename in [("immutable_checkpoint_contract_sha256","checkpoint"),("sampling_config_sha256","sampling")]:
         require(sha(Path(cfg["contracts"][filename]))==group[key],"model contract "+key)
     require(sha(Path(cfg["contracts"]["normalization"]))==conditions["normalization"],"normalization")
+    import local_runtime as local
+    require(hello["runtime_assets_digest"]==digest(cfg.get("runtime_assets",{})),"runtime assets")
+    if cfg.get("runtime_assets") or phase=="study":
+        require(hello["runtime_env"]==local.environment(cfg),"runtime environment")
+        if cfg["model"] in ("pi05","cosmos_policy"):local.validate(cfg)
     result=read(ep/"terminal.json")
     import json
     events=[json.loads(line) for line in (ep/"events.jsonl").read_text().splitlines()]
@@ -101,6 +109,16 @@ def verify_episode(ep,conditions,phase):
     logs=[]; chunks=[]
     for seq in range(1,3+len(captures)):
         meta,chunk=request(ep,seq,cfg)
+        if cfg["model"]=="cosmos_policy" and (cfg.get("runtime_assets") or phase=="study"):
+            record=read(ep/f"cosmos-{seq:05d}.json")
+            require(record["sequence"]==seq and record["seed"]==7 and record["dtype"]=="torch.bfloat16"
+                    and record["settings"]==dict(env=local.ENV,deterministic=True,benchmark=False)
+                    and record["fixed_seed_digest"]==meta["after"],"Cosmos inference settings")
+            for side in ("actual_before","actual_after"):
+                hashes=record[side]
+                require(set(hashes)=={"python","numpy","torch_cpu","torch_cuda0"} and
+                        all(len(h)==64 and all(c in "0123456789abcdef" for c in h) for h in hashes.values()),
+                        "Cosmos actual RNG evidence")
         logs.append(meta)
         if seq>2: chunks.append(chunk)
     validate_trace(logs,conditions["sampling"],cfg["initial_rng"])

@@ -1,6 +1,8 @@
 """Single-device worker. Control messages travel on a private inherited socket."""
 import argparse
 import json
+import os
+import local_runtime as local
 import socket
 import uuid
 from pathlib import Path
@@ -9,6 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 
 import paths
+from design import digest
 from batch import output
 from inventory import read,sha
 from sampling import setup
@@ -25,7 +28,7 @@ def send(channel, obj):
     channel.flush()
 
 
-def run(config, fd):
+def run(config, fd, *, local_t5=None):
     model=config["model"]
     spec=MODELS[model]
     args=SimpleNamespace(model=model, checkpoint=config["checkpoint_dir"],suite="libero_spatial",
@@ -35,8 +38,19 @@ def run(config, fd):
         root=Path(config["checkpoint_dir"])
         args.checkpoint=str(root/"Cosmos-Policy-LIBERO-Predict2-2B.pt")
         args.dataset_stats=str(root/"libero_dataset_statistics.json")
-        args.text_embeddings=str(root/"libero_t5_embeddings.pkl")
+        args.text_embeddings=str(local_t5 or root/"libero_t5_embeddings.pkl")
     backend=create_backend(args)
+    if local_t5:
+        import torch
+        parameters=backend.model.parameters()
+        first=next(parameters)
+        dtypes={str(first.dtype)} | {str(param.dtype) for param in parameters}
+        require(first.dtype==torch.bfloat16 and first.device.type=="cuda","Cosmos CUDA BF16 model")
+        require(backend.cfg.chunk_size==16 and backend.cfg.num_denoising_steps_action==5 and
+                backend.cfg.ar_future_prediction is False and backend.cfg.ar_value_prediction is False,
+                "Cosmos inference config")
+        require(backend.utils.t5_text_embeddings_cache and
+                Path(backend.utils.t5_text_embeddings_path_global)==local_t5,"T5 cache initialization")
     import importlib
     module=importlib.import_module({"pi05":"openpi.policies.policy_config",
                   "gr00t_n16":"gr00t.policy.gr00t_policy","cosmos_policy":"cosmos_policy.experiments.robot.cosmos_utils"}[model])
@@ -55,6 +69,8 @@ def run(config, fd):
                 recorder=Recorder(ep/"model",model,spec.chunk_size,
                                   dict(ctx,server_instance=instance,group=contract["group_sha256"]),state)
                 output(ep/"handshake.json",dict(**ctx,phase=cfg["phase"],model=model,instance=instance,
+                       runtime_assets_digest=digest(config.get("runtime_assets",{})),
+                       runtime_env={k:os.environ.get(k) for k in local.environment(config)},
                        initial_rng=state(),contracts=config["contract_sha256"],group=contract["group_sha256"],
                        seed=contract["seed"],horizon=spec.chunk_size,denoising_steps=spec.denoising_steps,
                        upstream=config["upstream_sha"]))
@@ -69,6 +85,9 @@ def run(config, fd):
                 with np.load(ep/f"sent-{seq:05}.npz",allow_pickle=False) as z:
                     obs=dict(z)
                 language=cfg["language"]
+                if local_t5:
+                    require(language in backend.utils.t5_text_embeddings_cache,"absent T5 instruction")
+                    rng_before=local.rng_state()
                 if seq==1 and cfg["phase"]=="official-sync":
                     # Matched initial sampler state and identical wire observation.
                     direct=invoke(reference_inputs(model,obs,language))
@@ -81,6 +100,10 @@ def run(config, fd):
                         for key,value in direct.items(): identical(value,payload["native/"+key],key)
                     identical(canonical(model,direct,spec.chunk_size),pred,"official fixed observation")
                     output(ep/"fixed-comparison.json",dict(status="PASS",keys=sorted(direct)))
+                if local_t5:
+                    output(ep/f"cosmos-{seq:05d}.json",dict(sequence=seq,seed=7,
+                           fixed_seed_digest=state(),actual_before=rng_before,actual_after=local.rng_state(),
+                           settings=local.inference_settings(),dtype=str(first.dtype),parameter_dtypes=sorted(dtypes)))
                 send(ch,dict(sequence=seq,canonical=pred.tolist(),instance=instance))
             else:
                 raise ValueError("unknown command")
@@ -90,4 +113,11 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("config",type=Path);p.add_argument("fd",type=int)
     a=p.parse_args()
-    run(read(a.config),a.fd)
+    cfg=read(a.config)
+    local.offline_worker()
+    if cfg["model"]=="cosmos_policy":
+        with local.cosmos_assets(cfg,a.config.parent) as t5:
+            run(cfg,a.fd,local_t5=t5)
+    else:
+        local.validate(cfg)
+        run(cfg,a.fd)

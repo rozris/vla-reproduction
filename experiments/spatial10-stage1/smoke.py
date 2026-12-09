@@ -32,6 +32,9 @@ def inspect(spec,verify,selected=None):
         estimates[model]=dict(source=contract["source"],upstream=MODELS[model].repository,
                               checkpoint_bytes=size,venv_bytes=c["venv_bytes"],trace_budget_bytes=c["trace_budget_bytes"])
         if not verify:continue
+        from local_runtime import validate,environment
+        validate(c)
+        environment(c)
         check(contract["revision"] and contract["reviewed_finetune"] is True,"unreviewed weights")
         if model=="gr00t_n16":
             check(contract.get("embodiment")=="LIBERO_PANDA" and contract.get("release")=="N1.6"

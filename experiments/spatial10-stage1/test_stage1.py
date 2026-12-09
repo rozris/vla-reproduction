@@ -30,7 +30,7 @@ class Smoke(unittest.TestCase):
             cmd=rec.call(obs,"test",*boundaries(model,backend))
             cfg=dict(**ctx,model=model,language="test",H=16)
             meta=dict(**ctx,model=model,language="test",role="warmup",ordinal=1,sequence=1,
-                      receiver_sha256=save(ep/"00001.npz",dict(**obs,canonical=cmd)))
+                      gripper=dict(minimum=1.,maximum=1.,outside_unit_range=0),receiver_sha256=save(ep/"00001.npz",dict(**obs,canonical=cmd)))
             save(ep/"sent-00001.npz",obs)
             receiver=ep/"00001.json"
             output(receiver,meta)
@@ -38,6 +38,8 @@ class Smoke(unittest.TestCase):
             for key in ("cell_id","attempt_id","server_instance","ordinal"):
                 receiver.write_text(json.dumps(dict(meta,**{key:"wrong"})))
                 with self.assertRaises(ValueError):request(ep,1,cfg)
+            receiver.write_text(json.dumps(dict(meta,gripper=dict(meta["gripper"],minimum=-2.))))
+            with self.assertRaisesRegex(ValueError,"gripper diagnostics"):request(ep,1,cfg)
             receiver.write_text(json.dumps(meta))
             path=ep/"model/00001.npz"
             with np.load(path) as f: data=dict(f)

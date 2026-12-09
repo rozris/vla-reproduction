@@ -63,6 +63,7 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False):
         obs=stabilize(env,initial)
         world=Physics(env)
         cfg=dict(conditions=cond,cell_id=digest(cond),attempt_id=uuid.uuid4().hex,server_instance=instance,
+                 runtime_assets=config.get("runtime_assets",{}), runtime_env=config.get("runtime_env",{}),
                  phase=phase,model=model,H=h,language=language,start_state=world.telemetry(),contracts=pins)
         cfg.update(rpc(ch,command="begin",episode=str(root),config=cfg))
         output(root/"configuration.json",cfg)
