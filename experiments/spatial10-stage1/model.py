@@ -54,7 +54,7 @@ def run(config, fd, *, local_t5=None):
         dtypes=Counter(str(x.dtype) for x in leaves if hasattr(x,"dtype"))
         require(dtypes and set(dtypes)=={"bfloat16"} and backend.policy._sample_kwargs=={"num_steps":10}
                 and not backend.policy._is_pytorch_model and len(jax.devices("gpu"))==1,"pi05 runtime")
-        pi_runtime=dict(pi_parameter_dtypes=dict(dtypes),pi_denoising_steps=10)
+        pi_runtime=dict(pi_v4=local.pi_v4_audit(config,jax.config.jax_enable_compilation_cache),pi_parameter_dtypes=dict(dtypes),pi_denoising_steps=10)
     if model=="gr00t_n16":
         from gr00t_contract import descriptor,instrument
         from native_trace import save

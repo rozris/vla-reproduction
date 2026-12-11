@@ -42,7 +42,14 @@ EXTRA=()
 sha256sum "$PREP"/{oft,pi}.json
 ```
 
-旧profileは `$STATE/profile-pi05-autotune-fixed.json`。生成先は新規ディレクトリ。strict reuseのXLA_FLAGS、固定Autotuning、既存JAXコンパイルキャッシュ、トークナイザー、ptxas、libdevice、uv.lock、freezeと両モデルの重みを検査する。環境変数やファイルが特定できない場合はv4の起動ログ・sampling/normalization契約を照合する。OFTのA1候補と旧worktreeの既定パス・容量外挿の方法は [OFT_STAGE1_JA.md](OFT_STAGE1_JA.md) を参照。旧パスの不一致はH100上で解決し、profileを新規生成する。
+旧profileは `$STATE/profile-pi05-autotune-fixed.json`。生成先は新規ディレクトリ。strict reuseのXLA_FLAGS、固定Autotuning、JAX永続コンパイルキャッシュの無効化、トークナイザー、ptxas、libdevice、uv.lock、freezeと両モデルの重みを検査する。環境変数やファイルが特定できない場合はv4の起動ログ・sampling/normalization契約を照合する。OFTのA1候補と旧worktreeの既定パス・容量外挿の方法は [OFT_STAGE1_JA.md](OFT_STAGE1_JA.md) を参照。旧パスの不一致はH100上で解決し、profileを新規生成する。
+
+π0.5 v4では固定Autotuningのstrict reuseを有効にし、JAX永続コンパイルキャッシュを `JAX_ENABLE_COMPILATION_CACHE=false` で無効にする。`JAX_COMPILATION_CACHE_DIR` の指定は不要。旧sampling契約・profileに実値が足りない場合は、成功したv4の起動ログ／スクリプトと照合し、次の4キーの実値をJSONに転記して手順2の `EXTRA=(--env "$V4_RUNTIME_ENV_JSON")` に渡す。
+
+- `CUDA_ROOT` と `OPENPI_DATA_HOME` は絶対パス。
+- `XLA_FLAGS` は成功時の文字列全体。`JAX_ENABLE_COMPILATION_CACHE` は文字列 `"false"`。
+- `PATH` 自体は転記不要。起動時に検証済み `CUDA_ROOT/bin` をπ0.5子プロセスだけのPATH先頭に置く。libdeviceおよびopenpiの `big_vision/paligemma_tokenizer.model` が各資産と同じファイルであることを照合する。
+- 旧記録が不足する場合は移行を停止する。新しい作業ディレクトリでprofileを生成し、表示された新SHAをレビューする。Smoke後は各episodeの `handshake.json` の `pi_v4` に実効JAX設定とptxasの解決先が残る。
 
 ## 3. GPU割当・各Smoke profileのSHA承認後
 

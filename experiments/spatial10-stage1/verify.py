@@ -104,6 +104,9 @@ def verify_episode(ep,conditions,phase):
     require(hello["runtime_assets_digest"]==digest(cfg.get("runtime_assets",{})),"runtime assets")
     if cfg.get("runtime_assets") or phase=="study":
         require(hello["runtime_env"]==local.environment(cfg),"runtime environment")
+        if cfg["model"]=="pi05" and "JAX_ENABLE_COMPILATION_CACHE" in cfg["runtime_env"]:
+            require(hello.get("pi_v4")==dict(jax_enable_compilation_cache=False,ptxas=str(local.pi_v4_paths(cfg)))
+                    and hello["pi_v4"]["jax_enable_compilation_cache"] is False,"effective pi05 v4 runtime")
         if cfg["model"] in ("pi05","cosmos_policy","gr00t_n16"):local.validate(cfg)
     result=read(ep/"terminal.json")
     import json

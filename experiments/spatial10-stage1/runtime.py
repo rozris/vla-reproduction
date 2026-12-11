@@ -20,8 +20,8 @@ import numpy as np
 def server(configpath,out):
     c=read(configpath)
     env=dict(os.environ,MUJOCO_GL="glfw",PYTHONPATH=os.pathsep.join(map(str,[paths.ROOT/"openvla-oft",Path(c["upstream"])/"src",c["upstream"]])))
-    from local_runtime import environment
-    env.update(environment(c))
+    from local_runtime import model_environment
+    env=model_environment(c,env)
     env.pop("PYOPENGL_PLATFORM",None)
     with server_socket() as pair:
         parent,child=pair

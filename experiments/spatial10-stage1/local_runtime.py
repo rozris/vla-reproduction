@@ -90,11 +90,46 @@ def environment(c):
     settings=c.get("runtime_env",{})
     allowed={"XLA_FLAGS","JAX_COMPILATION_CACHE_DIR","OPENPI_DATA_HOME","XDG_CACHE_HOME",
              "HF_HOME","TOKENIZERS_PARALLELISM",*ENV}
+    if c.get("model")=="pi05":
+        allowed.update(("CUDA_ROOT","JAX_ENABLE_COMPILATION_CACHE"))
     check(not (settings.keys()-allowed),"unsupported runtime environment key")
     if c.get("model")=="cosmos_policy":
         check(all(settings.get(k,v)==v for k,v in ENV.items()),"Cosmos environment mismatch")
         return {**settings,**ENV}
     return settings
+
+
+def pi_v4_paths(c):
+    env=environment(c)
+    check(env.get("JAX_ENABLE_COMPILATION_CACHE")=="false","v4 persistent JAX cache must be disabled")
+    items=c["runtime_assets"]
+    root=Path(env.get("CUDA_ROOT",""))
+    home=Path(env.get("OPENPI_DATA_HOME",""))
+    check(root.is_absolute() and home.is_absolute(),"missing absolute v4 CUDA_ROOT or OPENPI_DATA_HOME")
+    binary=root/"bin/ptxas"
+    check(os.pathsep not in str(binary.parent) and os.access(binary,os.X_OK)
+          and binary.samefile(items["ptxas"]["path"]),"CUDA_ROOT/bin/ptxas differs from approved executable")
+    check((root/"nvvm/libdevice/libdevice.10.bc").samefile(items["libdevice"]["path"]),"CUDA_ROOT/libdevice mismatch")
+    check((home/"big_vision/paligemma_tokenizer.model").samefile(items["tokenizer"]["path"]),"openpi tokenizer mismatch")
+    return binary
+
+
+def model_environment(c, inherited):
+    env=dict(inherited)
+    env.update(environment(c))
+    if c.get("model")=="pi05" and c.get("priority_pi"):
+        directory=str(pi_v4_paths(c).parent)
+        env["PATH"]=os.pathsep.join([directory,*[d for d in env.get("PATH","").split(os.pathsep) if d and d!=directory]])
+    return env
+
+
+def pi_v4_audit(c, cache_enabled):
+    binary=pi_v4_paths(c)
+    check(cache_enabled is False and all(os.environ.get(k)==v for k,v in environment(c).items()),
+          "effective JAX cache or v4 environment mismatch")
+    check(os.environ["PATH"].split(os.pathsep)[0]==str(binary.parent) and shutil.which("ptxas")==str(binary),
+          "effective ptxas lookup mismatch")
+    return dict(jax_enable_compilation_cache=cache_enabled,ptxas=str(binary))
 
 
 def offline_worker():

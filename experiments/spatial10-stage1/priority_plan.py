@@ -13,7 +13,7 @@ import paths
 from batch import check, code, output, artifacts
 from design import CLOCK, design, digest, sampling
 from inventory import read, sha, scan, PIN
-from local_runtime import validate, environment
+from local_runtime import validate, environment, pi_v4_paths
 from oft_preflight import UUID
 from smoke import inspect
 
@@ -25,6 +25,28 @@ TUNE="4dd3416e000c12adbe460e039ade55030d309c19e52c82a83fbe5b95cf713ca1"
 def file_record(path):
     path=Path(path).absolute()
     return dict(path=str(path),bytes=path.stat().st_size,sha256=sha(path))
+
+
+def migrated_env(profile_env, sampling, recorded):
+    # Only literal environment entries are evidence. Never inherit workstation defaults.
+    env={}
+    def merge(values):
+        for k,v in values.items():
+            if k=="JAX_ENABLE_COMPILATION_CACHE" and v is False:v="false"
+            check(isinstance(v,str) and env.setdefault(k,v)==v,"conflicting v4 runtime setting: "+k)
+    def visit(node):
+        if isinstance(node,list):
+            for child in node:visit(child)
+        if isinstance(node,dict):
+            merge({k:v for k,v in node.items() if k in
+                   ("CUDA_ROOT","OPENPI_DATA_HOME","XLA_FLAGS","JAX_ENABLE_COMPILATION_CACHE","JAX_COMPILATION_CACHE_DIR")})
+            for child in node.values():visit(child)
+    visit(sampling)
+    merge(profile_env)
+    merge(recorded)
+    check(all(env.get(k) for k in ("CUDA_ROOT","OPENPI_DATA_HOME","XLA_FLAGS","JAX_ENABLE_COMPILATION_CACHE")),
+          "incomplete v4 runtime evidence: supply --env JSON transcribed from the successful run")
+    return env
 
 
 def pi_profile(old,out,extras,settings):
@@ -52,7 +74,9 @@ def pi_profile(old,out,extras,settings):
         record=file_record(v)
         check(k in ("ptxas","libdevice","tokenizer","autotuning") and assets.setdefault(k,record)==record,"override conflicts with archived "+k)
     assets["uv_lock"]=file_record(Path(c["upstream"])/"uv.lock")
-    if settings:c["runtime_env"]=read(settings)
+    sampling_path=Path(c["contracts"]["sampling"])
+    check(sha(sampling_path)==c["contract_sha256"]["sampling"],"original sampling contract changed")
+    c["runtime_env"]=migrated_env(c.get("runtime_env",{}),read(sampling_path),read(settings) if settings else {})
     c["priority_pi"]=True
     validate_pi(c)
     check(s["gpu0_uuid"]==UUID,"pi05 GPU0 UUID")
@@ -65,10 +89,17 @@ def validate_pi(c):
     env=environment(c)
     a=c["runtime_assets"]["autotuning"]
     flags=shlex.split(env.get("XLA_FLAGS",""))
-    check(a["sha256"]==TUNE and "--xla_gpu_load_autotune_results_from="+a["path"] in flags and
-          any(x in flags for x in ("--xla_gpu_require_complete_aot_autotune_results=true",
-              "--xla_gpu_require_complete_aot_autotune_results","--xla_gpu_require_complete_aot_autotune_results=1")) and
-          env.get("JAX_COMPILATION_CACHE_DIR"),"missing pinned XLA strict reuse flags/cache")
+    pi_v4_paths(c)
+    def values(key):
+        return [x.partition("=")[2] for x in flags if x.partition("=")[0]==key]
+    check(a["sha256"]==TUNE and values("--xla_gpu_load_autotune_results_from")==[a["path"]] and
+          values("--xla_gpu_require_complete_aot_autotune_results") in ([""],["true"],["1"]),
+          "missing or conflicting pinned XLA autotuning settings")
+    cuda_dirs=values("--xla_gpu_cuda_data_dir")
+    if cuda_dirs:
+        check(len(cuda_dirs)==1 and Path(cuda_dirs[0]).is_absolute() and
+              (Path(cuda_dirs[0])/"nvvm/libdevice/libdevice.10.bc").samefile(c["runtime_assets"]["libdevice"]["path"]),
+              "XLA CUDA data directory differs from approved libdevice")
     check(c["upstream_sha"]=="215abfb217dbac7d5f1273282331b9b1866c0479" and
           c["runtime_assets"]["uv_lock"]==file_record(Path(c["upstream"])/"uv.lock"),"openpi checkout contract")
 
