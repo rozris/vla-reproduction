@@ -1,4 +1,5 @@
 """Read-only OFT asset and launch contract checks. No model imports or device queries."""
+import errno
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 import paths
 from batch import check, output
@@ -29,7 +31,29 @@ def groups():
 
 def port_check(port=8765):
     with socket.socket() as sock:
+        # Match the POSIX WebSocket server. Reuse TIME_WAIT, never share a listener.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", port))
+        sock.listen(1)
+
+
+def stop_server(proc, *, timeout, port=8765):
+    """Reap only our Popen child, then confirm the next listener can start."""
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=timeout)
+    for attempt in range(11):
+        try:
+            port_check(port)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE or attempt == 10:
+                raise
+            time.sleep(0.1)
 
 
 def corpus_files(corpus):

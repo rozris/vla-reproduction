@@ -1,3 +1,4 @@
+import errno
 import json
 from pathlib import Path
 import socket
@@ -62,6 +63,47 @@ class OFT(unittest.TestCase):
         self.assertEqual(ninth(actions,chunk,"align12",terminal),"PASS")
         actions[-1]["action"]=chunk[0]
         with self.assertRaises(ValueError):ninth(actions,chunk,"align12",terminal)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux TCP close semantics")
+    def test_restart_with_server_time_wait(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            address = server.getsockname()
+            with socket.create_connection(address, timeout=2) as client:
+                connection, _ = server.accept()
+                with connection:
+                    connection.settimeout(2)
+                    connection.shutdown(socket.SHUT_WR)
+                    self.assertEqual(client.recv(1), b"")
+                    client.shutdown(socket.SHUT_WR)
+                    self.assertEqual(connection.recv(1), b"")
+        # The server actively closed first. A plain bind reproduces the old failure.
+        with socket.socket() as plain, self.assertRaises(OSError) as caught:
+            plain.bind(address)
+        self.assertEqual(caught.exception.errno, errno.EADDRINUSE)
+        port_check(address[1])
+        with socket.create_server(address) as restarted:
+            with self.assertRaises(OSError) as busy:
+                port_check(address[1])
+            self.assertEqual(busy.exception.errno, errno.EADDRINUSE)
+            self.assertTrue(restarted.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
+
+    def test_stop_owned_server_and_restart(self):
+        from oft_preflight import stop_server
+        script = """
+import socket
+import sys
+with socket.create_server(("127.0.0.1", 0)) as server:
+    print(server.getsockname()[1], flush=True)
+    sys.stdin.read()
+"""
+        with subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as child:
+            port = int(child.stdout.readline())
+            stop_server(child, timeout=2, port=port)
+            self.assertIsNotNone(child.poll())
+            with socket.create_server(("127.0.0.1", port)):
+                with self.assertRaises(OSError):
+                    port_check(port)
 
     def test_port_and_approval(self):
         s=dict(approved_scope="oft",gpu0_uuid=UUID,oft_trace_budget_bytes=1,approved_available_bytes=2,

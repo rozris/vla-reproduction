@@ -20,7 +20,7 @@ from inventory import read,sha
 from design import digest
 from priority_plan import load,validate_pi
 from priority_evidence import audit_new,family
-from oft_preflight import port_check,UUID,preflight
+from oft_preflight import port_check,stop_server,UUID,preflight
 from smoke import gpu,query,inspect
 
 
@@ -99,9 +99,7 @@ def oft_server(c,session,spec,smoke):
                 time.sleep(1)
             yield attempt
         finally:
-            proc.terminate()
-            try:proc.wait(timeout=20)
-            except subprocess.TimeoutExpired:proc.kill();proc.wait()
+            stop_server(proc, timeout=20)
 
 
 def recover(root,p,r,pin,done):

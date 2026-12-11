@@ -14,7 +14,7 @@ from inventory import read,sha
 from batch import output,check
 from evidence import identical
 from a1_bridge import compare
-from oft_preflight import groups,port_check,validate_plan,corpus_files
+from oft_preflight import groups,port_check,stop_server,validate_plan,corpus_files
 
 
 def rows(path):
@@ -205,9 +205,7 @@ def run(spec,out):
                         print("audited",len(progress),"/ 72",ep,flush=True)
                     if family=="h12":output(attempt/f"prefix-{task}.json",prefix(attempt,task))
             finally:
-                srv.terminate()
-                try:srv.wait(timeout=30)
-                except subprocess.TimeoutExpired:srv.kill();srv.wait()
+                stop_server(srv, timeout=30)
     check(len(set(progress))==72 and corpus_files(old/"corpus.json")==source_pins,"Smoke evidence")
     output(out/"oft-complete.json",dict(extension_cells=66,capture_pairs=6,a1_horizons=[8,12],episodes=progress))
 
