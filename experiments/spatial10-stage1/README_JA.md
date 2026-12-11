@@ -148,3 +148,5 @@ OUT="$BASE/h100-runs/cosmos-stage1-$REV-$(date +%Y%m%d-%H%M%S)"
 GR00Tの候補照合・内部生成50／公式Policy出力16／実行16の契約・専用worktreeの実行手順は [GR00T_JA.md](GR00T_JA.md) を参照。
 
 OFT単独の旧資産照合、66件と追加capture 6件の実行、CPU再監査には専用手順を使う。[OFT Stage 1 手順](OFT_STAGE1_JA.md)
+
+OFT・π0.5の期限付き部分Studyは [週末測定手順](PRIORITY_STUDY_JA.md) を参照。

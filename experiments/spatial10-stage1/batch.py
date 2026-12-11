@@ -166,11 +166,20 @@ def resume_rows(plan,ledger):
     for c in plan["cells"]:
         if c["adopted"] and not set(c["requires"]).issubset(adopted):
             raise ValueError("adopted cell lacks audited controls")
+    sources={}
     for r in ledger:
         cid=r["cell_id"]
         check(cid in by_id and cid not in adopted and r["valid"] is True,"unexpected completion")
         check(all(k in adopted for k in by_id[cid]["requires"]),"missing prerequisite evidence")
         check(r["dependencies"]=={k:adopted[k] for k in by_id[cid]["requires"]},"dependency mismatch")
+        if "partial_root" in r:
+            from priority_import import source,imported
+            root=Path(r["partial_root"])
+            if root not in sources:sources[root]=source(root)
+            result=imported(r,by_id[cid],plan,sources[root],root)
+            check(r["audit"]==result and r["artifacts"]==result["artifacts"],"partial import audit")
+            adopted[cid]=digest(r)
+            continue
         from verify import verify_episode
         ep = Path(r["episode"])
         result = verify_episode(ep, by_id[cid]["conditions"], phase="study")

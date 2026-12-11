@@ -26,11 +26,22 @@ def request(ep, cfg, rid, target, record, obs, chunk):
     for k in ("raw","canonical"):identical(chunk[k],data[k],"chunk "+k)
     return dict(rid=rid,target=target,payload=data,signature=rec["signature"],obs=obs)
 
+def effective_unnorm(ep, md):
+    session = ep.parent / "model" / "requests" / md["trace_session"]
+    require(session.resolve().parent == (ep.parent / "model/requests").resolve(), "wire session path")
+    keys = {read(path)["signature"]["unnorm_key"] for path in session.glob("*.json")}
+    require(len(keys) == 1, "missing or inconsistent effective normalization")
+    key, = keys
+    require(isinstance(key, str) and key and md.get("unnorm_key", key) == key, "normalization metadata")
+    return key
+
+
 def records(ep,oracle,wire_schema):
     cfg=read(ep/"configuration.json");md=cfg["policy_metadata"]
     require(not cfg.get("fixture") and not md.get("synthetic_fixture"),"fixture in study")
     contract={k:md[k] for k in ("model_id","checkpoint_revision","checkpoint_manifest_sha256",
-                                 "unnorm_key","precision","load_in_4bit","compilation","component_dtypes")}
+                                 "precision","load_in_4bit","compilation","component_dtypes")}
+    contract["unnorm_key"] = effective_unnorm(ep, md)
     from inventory import PIN
     require(md["model_id"]=="moojink/openvla-7b-oft-finetuned-libero-spatial" and
             md["checkpoint_revision"]=="6d0231af0e48c5985f1ff86908f4674b84bc049b" and

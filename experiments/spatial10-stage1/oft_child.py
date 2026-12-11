@@ -17,6 +17,8 @@ p.add_argument("--predictor",default="oracle")
 p.add_argument("--delta",type=float,default=0.)
 p.add_argument("--p",type=int,default=0)
 p.add_argument("--task",type=int)
+p.add_argument("--trial",type=int,default=0)
+p.add_argument("--study",action="store_true")
 p.add_argument("--policy",default="fifo_full")
 p.add_argument("--folder",type=Path)
 p.add_argument("--keep",action="store_true")
@@ -37,6 +39,12 @@ if a.op=="plan":
     else:cfg.update(tasks=[0,1,6],episodes=9 if a.family=="h12" else 12)
     from oft_preflight import validate_plan
     validate_plan(cfg,a.family,a.predictor,a.p,a.delta)
+    if a.study:
+        cfg["phase"]="study"
+        if a.family=="future":
+            cfg["cells"]=[dict(task=t,trial=i) for t in range(10) for i in range(10)]
+        else:
+            cfg.update(tasks=list(range(10)),trials=10,episodes=300 if a.family=="h12" else 400)
     with (a.run/"plan.json").open("x") as f:json.dump(cfg,f)
 else:
     cfg=json.loads((a.run/"plan.json").read_text())
@@ -63,9 +71,9 @@ else:
             return evaluate(*args,**kwargs)
         worker.evaluate=capture
     if a.family=="future":
-        worker.run(a.folder,dict(cfg,task=a.task,trial=0),md)
+        worker.run(a.folder,dict(cfg,task=a.task,trial=a.trial),md)
     else:
-        args=SimpleNamespace(task=a.task,trial=0,p=a.p,mode="zero",video=False,config=cfg,output=a.folder,
+        args=SimpleNamespace(task=a.task,trial=a.trial,p=a.p,mode="zero",video=False,config=cfg,output=a.folder,
                              fixed_ms=None,server=md,url="ws://127.0.0.1:8765",policy=a.policy)
         a.folder.mkdir()
         worker.main(args)

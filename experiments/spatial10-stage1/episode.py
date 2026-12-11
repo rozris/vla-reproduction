@@ -43,15 +43,15 @@ class InterruptedAttempt(RuntimeError):
     pass
 
 
-def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False):
+def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,trial=0):
     from physics import Physics,stabilize,digest as state_hash
     from beyond_eval.environment import create_libero_env
     from libero.libero import benchmark
     model=config["model"]; h=MODELS[model]
     k=5 if phase=="official-sync" and model=="pi05" else h
     suite=benchmark.get_benchmark_dict()["libero_spatial"]()
-    item=suite.get_task(task);initial=suite.get_task_init_states(task)[0]
-    cond=dict(**CLOCK,model=model,policy="fifo",H=h,K=k,p=p,L=(k*p+99)//100,delta_pct=0,task=task,trial=0)
+    item=suite.get_task(task);initial=suite.get_task_init_states(task)[trial]
+    cond=dict(**CLOCK,model=model,policy="fifo",H=h,K=k,p=p,L=(k*p+99)//100,delta_pct=0,task=task,trial=trial)
     pins=config["contracts"]
     cond.update(initial=state_hash(initial),normalization=sha(Path(pins["normalization"])))
     cond["sampling"]=sampling(cond,cond["initial"],sha(Path(pins["checkpoint"])),sha(Path(pins["sampling"])))

@@ -45,6 +45,16 @@ def run(config, fd, *, local_t5=None):
         a=torch.ones((2,2),device="cuda:0",dtype=torch.bfloat16)
         require((a@a).tolist()==[[2.,2.],[2.,2.]],"BF16 kernel")
     backend=create_backend(args)
+    pi_runtime={}
+    if model=="pi05" and config.get("priority_pi"):
+        import jax
+        from flax import nnx
+        from collections import Counter
+        leaves=jax.tree_util.tree_leaves(nnx.state(backend.policy._model,nnx.Param))
+        dtypes=Counter(str(x.dtype) for x in leaves if hasattr(x,"dtype"))
+        require(dtypes and set(dtypes)=={"bfloat16"} and backend.policy._sample_kwargs=={"num_steps":10}
+                and not backend.policy._is_pytorch_model and len(jax.devices("gpu"))==1,"pi05 runtime")
+        pi_runtime=dict(pi_parameter_dtypes=dict(dtypes),pi_denoising_steps=10)
     if model=="gr00t_n16":
         from gr00t_contract import descriptor,instrument
         from native_trace import save
@@ -82,7 +92,7 @@ def run(config, fd, *, local_t5=None):
                        runtime_env={k:os.environ.get(k) for k in local.environment(config)},
                        initial_rng=state(),contracts=config["contract_sha256"],group=contract["group_sha256"],
                        seed=contract["seed"],horizon=spec.chunk_size,denoising_steps=spec.denoising_steps,
-                       upstream=config["upstream_sha"]))
+                       upstream=config["upstream_sha"],**pi_runtime))
                 send(ch,dict(initial_rng=state()))
             elif msg["command"]=="verify":
                 from verify import verify_episode

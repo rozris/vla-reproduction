@@ -71,7 +71,7 @@ def main():
     metadata = dict(protocol_version=VERSION, action_space=ACTION_SPACE,
         model='openvla_oft', suite='libero_spatial', checkpoint=str(checkpoint), chunk_size=8,
         denoising_steps=None, load_in_4bit=actual_4bit, seed=args.seed, device=cuda['gpu_name'],
-        precision=args.precision, quantization_config=quantization,
+        precision=args.precision, quantization_config=quantization, unnorm_key=backend.cfg.unnorm_key,
         python_hash_seed_at_start=hash_seed_at_start,
         numeric_settings=dict(cudnn_deterministic=torch.backends.cudnn.deterministic,
             cudnn_benchmark=torch.backends.cudnn.benchmark,

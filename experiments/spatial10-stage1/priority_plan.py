@@ -1,0 +1,232 @@
+"""Scoped Study contracts and approval. Full Study gates remain independent."""
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+import paths
+from batch import check, code, output, artifacts
+from design import CLOCK, design, digest, sampling
+from inventory import read, sha, scan, PIN
+from local_runtime import validate, environment
+from oft_preflight import UUID
+from smoke import inspect
+
+OFT="openvla_oft"
+PI="pi05"
+TUNE="4dd3416e000c12adbe460e039ade55030d309c19e52c82a83fbe5b95cf713ca1"
+
+
+def file_record(path):
+    path=Path(path).absolute()
+    return dict(path=str(path),bytes=path.stat().st_size,sha256=sha(path))
+
+
+def pi_profile(old,out,extras,settings):
+    s=read(old)
+    c=s["models"][PI]
+    assets=c.setdefault("runtime_assets",{})
+    def discover(obj,role=""):
+        if isinstance(obj,list):
+            for item in obj:discover(item,role)
+            return
+        if not isinstance(obj,dict):return
+        if "path" in obj and "sha256" in obj:
+            path=Path(obj["path"])
+            name=(role+" "+path.name).lower()
+            for key in ("autotuning","ptxas","libdevice","tokenizer"):
+                if key in name or (key=="autotuning" and "autotune" in name):
+                    entry=file_record(path)
+                    check(entry["sha256"]==obj["sha256"],"archived asset changed")
+                    check(assets.setdefault(key,entry)==entry,"ambiguous archived "+key)
+        else:
+            for k,v in obj.items():discover(v,role+" "+k)
+    for key in ("sampling","normalization"):
+        discover(read(c["contracts"][key]))
+    for k,v in extras.items():
+        record=file_record(v)
+        check(k in ("ptxas","libdevice","tokenizer","autotuning") and assets.setdefault(k,record)==record,"override conflicts with archived "+k)
+    assets["uv_lock"]=file_record(Path(c["upstream"])/"uv.lock")
+    if settings:c["runtime_env"]=read(settings)
+    c["priority_pi"]=True
+    validate_pi(c)
+    check(s["gpu0_uuid"]==UUID,"pi05 GPU0 UUID")
+    s.update(code_commit=code()["commit"],approved_scope=PI)
+    output(out,s)
+
+
+def validate_pi(c):
+    validate(c)
+    env=environment(c)
+    a=c["runtime_assets"]["autotuning"]
+    flags=shlex.split(env.get("XLA_FLAGS",""))
+    check(a["sha256"]==TUNE and "--xla_gpu_load_autotune_results_from="+a["path"] in flags and
+          any(x in flags for x in ("--xla_gpu_require_complete_aot_autotune_results=true",
+              "--xla_gpu_require_complete_aot_autotune_results","--xla_gpu_require_complete_aot_autotune_results=1")) and
+          env.get("JAX_COMPILATION_CACHE_DIR"),"missing pinned XLA strict reuse flags/cache")
+    check(c["upstream_sha"]=="215abfb217dbac7d5f1273282331b9b1866c0479" and
+          c["runtime_assets"]["uv_lock"]==file_record(Path(c["upstream"])/"uv.lock"),"openpi checkout contract")
+
+
+def conditions(states,contracts):
+    rows=[]; ids={}
+    for row in design(False)["cells"]:
+        c=row["coordinate"]
+        if c["model"] not in (OFT,PI):continue
+        pins=contracts[c["model"]]
+        initial=states[f"{c['task']}/{c['trial']}"]
+        cond=dict(**CLOCK,**c,initial=initial,normalization=pins["normalization"],
+                  sampling=sampling(c,initial,pins["checkpoint"],pins["sampling"]))
+        cid=digest(cond)
+        priority=4 if c["policy"]=="gain_mismatch" else 3 if c["policy"]=="oracle" else 2 if c["H"]==12 else 1
+        rows.append(dict(cell_id=cid,conditions=cond,requires=[ids[d] for d in row["requires"]],
+                         priority=priority,coordinate=c,source=row["expected_source"]))
+        ids[row["provisional_id"]]=cid
+    check(len(ids)==2600 and Counter(r["priority"] for r in rows)=={1:800,2:300,3:300,4:1200},"partial design")
+    return sorted(rows,key=lambda r:(r["priority"],r["conditions"]["model"]))
+
+
+def initial_states():
+    from libero.libero import benchmark
+    from physics import digest as state_hash
+    suite=benchmark.get_benchmark_dict()["libero_spatial"]()
+    return {f"{t}/{i}":state_hash(x) for t in range(10) for i,x in enumerate(suite.get_task_init_states(t)[:10])}
+
+
+def smoke_evidence(oft,pi):
+    from oft_audit import audit
+    from runtime import equivalent,schedule
+    from verify import verify_episode
+    s=read(oft/"approved-profile.json")
+    audit(oft,sha(oft/"approved-profile.json"))
+    profile=read(pi/"approved-profile.json")
+    receipt=read(pi/"pi05-review.json")
+    check(receipt["code"]==code() and receipt["subject"]==PI and receipt["fifo_smokes"]==8 and
+          profile["code_commit"]==code()["commit"] and profile["approved_scope"]==PI,"requires matching pi05 Smoke")
+    artifacts(receipt["artifacts"])
+    inspect(profile,True,{PI})
+    validate_pi(profile["models"][PI])
+    home=pi/PI
+    for label in [f"{ph}-{t}-{p}" for t,p,ph in schedule()]+["restart","extra-capture","alternate-prefix","new-attempt"]:
+        ep=home/label;cfg=read(ep/"configuration.json")
+        check(cfg["model"]==PI and verify_episode(ep,cfg["conditions"],cfg["phase"])==read(ep/"audit.json"),"pi Smoke audit")
+    v4=Path(profile["base"])/"h100-runs/stage1-pi05-v4-20261209-044337"
+    v4receipt=read(v4/"pi05-review.json")
+    check(v4receipt["subject"]==PI and v4receipt["fifo_smokes"]==8,"old pi Smoke v4 receipt")
+    artifacts(v4receipt["artifacts"])
+    for task in (0,6):
+        for pct in (0,10,25,50):
+            label=f"fifo-smoke-{task}-{pct}"
+            equivalent(v4/PI/label,home/label)
+            hello=read(home/label/"handshake.json")
+            check(hello["pi_denoising_steps"]==10 and set(hello["pi_parameter_dtypes"])=={"bfloat16"},"pi reviewed sampler")
+    for label in ("restart","extra-capture","new-attempt"):equivalent(home/"fifo-smoke-6-50",home/label)
+    check("InterruptedAttempt" in read(home/"interrupted/invalid.json")["reason"],"pi interruption")
+    return s,profile
+
+
+def review(a):
+    from legacy_audit import audit as old_audit
+    from priority_evidence import inspect_oft, metrics
+    from bridge import records
+    from evidence import compare_trials
+    root=a.work.resolve();root.mkdir()
+    oft,pi=a.oft.resolve(),a.pi.resolve()
+    s,p=smoke_evidence(oft,pi)
+    check(Path(s["sim_python"])==Path(p["sim_python"]) and s["base"]==p["base"],"shared simulator")
+    base=Path(s["base"])
+    checkpoint=base/"h100-state/spatial-checkpoint-01.json"
+    md=read(oft/"a1/h8/policy_metadata.json")
+    contractfiles=dict(checkpoint=checkpoint,sampling=root/"oft-sampling.json",normalization=root/"oft-normalization.json",
+                       environment_lock=root/"oft-lock.json")
+    output(contractfiles["sampling"],dict(seed=7,compile="off",precision="bf16",warmup=2,do_sample=False,
+                                         model_id=md["model_id"],checkpoint_revision=md["checkpoint_revision"]))
+    output(contractfiles["normalization"],dict(unnorm_key=md["unnorm_key"],manifest=PIN,gripper="-sign(2*g-1)"))
+    output(contractfiles["environment_lock"],s["freeze_sha256"])
+    files={OFT:{k:str(v) for k,v in contractfiles.items()},PI:p["models"][PI]["contracts"]}
+    pins={m:{k:sha(v) for k,v in rr.items()} for m,rr in files.items()}
+    states=initial_states(); rows=conditions(states,pins)
+    catalog=scan(base/"h100-runs")
+    by_coord={r["provisional_id"]:r for r in catalog["rows"]}
+    output(root/"inventory.json",catalog)
+    adopted={};excluded={}
+    trees={k:Path(s[name]) for k,name in (("ref","old_h8_tree"),("remaining","old_h8_tree"),("h12","old_h12_tree"),("future","old_future_tree"))}
+    for row in rows:
+        if not row["source"]:continue
+        cid=row["cell_id"];item=by_coord[digest(row["coordinate"])]
+        try:
+            check(item["status"]=="candidate",item["status"])
+            check(all(k in adopted for k in row["requires"]),"missing adopted controls")
+            ep=Path(item["episode"])
+            result=old_audit(item,trees[item["source"]],Path(s["sim_python"]),base/"h100-runs")
+            inspect_oft(ep,row,oft,legacy=True)
+            if row["conditions"]["policy"]=="oracle":
+                sync=Path(adopted[row["requires"][0]]["episode"])
+                compare_trials(records(sync,False,"oft-h8"),records(ep,True,"oft-h8"))
+            receipt=root/(cid+".legacy.json")
+            from priority_runner import signature
+            output(receipt,dict(result,signatures={k:signature(k) for k in result["artifacts"]}))
+            adopted[cid]=dict(episode=str(ep),receipt=str(receipt),sha256=sha(receipt),auditor_revision=result["auditor_revision"],metrics=metrics(ep,row["conditions"]))
+        except (OSError,KeyError,ValueError,subprocess.CalledProcessError) as e:
+            excluded[cid]=str(e)
+    art=[oft/"oft-review.json",oft/"approved-profile.json",pi/"pi05-review.json",pi/"approved-profile.json",
+         root/"inventory.json",base/"h100-runs/stage1-pi05-v4-20261209-044337/pi05-review.json",*[Path(path) for v in files.values() for path in v.values()]]
+    output(root/"review.json",dict(schema="priority-review-v1",reviewer=a.reviewer,code=code(),models=files,
+        pins=pins,states=states,oft=str(oft),pi=str(pi),artifacts={str(x):sha(x) for x in art},adopted=adopted,excluded=excluded))
+    print("review",sha(root/"review.json"),"adopted",len(adopted),"new",2600-len(adopted))
+
+
+def plan(a):
+    root=a.work.resolve();r=read(root/"review.json")
+    check(sha(root/"review.json")==a.review_sha and r["code"]==code() and r["reviewer"].strip(),"review SHA/identity")
+    artifacts(r["artifacts"])
+    deadline=datetime.fromisoformat(a.deadline)
+    check(deadline.utcoffset() is not None and deadline.timestamp()>datetime.now().timestamp(),"future deadline with UTC offset required")
+    check(a.max_seconds>a.margin>0 and a.bytes>0 and a.reserve>=0,"invalid resource envelope")
+    rows=conditions(r["states"],r["pins"])
+    output(root/"plan.json",dict(schema="priority-plan-v1",code=code(),review_sha256=a.review_sha,scope=[OFT,PI],
+          cells=rows,gpu=UUID,priority=a.priority,deadline=deadline.timestamp(),seconds=a.max_seconds,
+          margin=a.margin,budget_bytes=a.bytes,reserve=a.reserve))
+    for i in range(1,5):
+        rs=[x for x in rows if x["priority"]==i]
+        reused=sum(x["cell_id"] in r["adopted"] for x in rs)
+        print(f"P{i}: {len(rs)} planned, {reused} adopted, {len(rs)-reused} new")
+    print("plan SHA256",sha(root/"plan.json"))
+
+
+def load(root,approved=True):
+    p=read(root/"plan.json");r=read(root/"review.json");pin=sha(root/"plan.json")
+    check(p["scope"]==[OFT,PI] and p["gpu"]==UUID and p["code"]==r["code"]==code() and
+          p["review_sha256"]==sha(root/"review.json") and p["cells"]==conditions(r["states"],r["pins"]),"plan/checkout mismatch")
+    if approved:
+        a=read(root/"approval.json")
+        check(a["schema"]=="priority-approval-v1" and a["plan_sha256"]==pin and a["subject"].strip(),"plan approval")
+    return p,r,pin
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser();sub=parser.add_subparsers(dest="cmd",required=True)
+    q=sub.add_parser("pi-profile")
+    for k in ("old","out"):q.add_argument(k,type=Path)
+    q.add_argument("--asset",action="append",default=[],metavar="ROLE=FILE");q.add_argument("--env",type=Path)
+    q=sub.add_parser("review")
+    for k in ("work","oft","pi"):q.add_argument(k,type=Path)
+    q.add_argument("--reviewer",required=True)
+    q=sub.add_parser("plan");q.add_argument("work",type=Path)
+    q.add_argument("--review-sha",required=True);q.add_argument("--deadline",required=True)
+    for k in ("max-seconds","margin","bytes","reserve"):q.add_argument("--"+k,type=int,required=True)
+    q.add_argument("--priority",choices=range(1,5),type=int,default=4)
+    q=sub.add_parser("approve");q.add_argument("work",type=Path);q.add_argument("--plan-sha",required=True);q.add_argument("--subject",required=True)
+    a=parser.parse_args()
+    if a.cmd=="pi-profile":pi_profile(a.old,a.out,dict(x.split("=",1) for x in a.asset),a.env)
+    elif a.cmd=="review":review(a)
+    elif a.cmd=="plan":plan(a)
+    else:
+        p,r,pin=load(a.work,False)
+        check(pin==a.plan_sha and a.subject.strip(),"explicit approval for this plan required")
+        output(a.work/"approval.json",dict(schema="priority-approval-v1",plan_sha256=pin,subject=a.subject,utc=datetime.now(timezone.utc).isoformat()))

@@ -48,7 +48,7 @@ def corpus_files(corpus):
     return files
 
 
-def validate_plan(plan, family, mode, p, delta):
+def validate_plan(plan, family, mode, p, delta, *, study=False):
     future = family == "future"
     expected = dict(suite="libero_spatial", manifest_sha256=PIN, precision="bf16", compile="off",
                     chunk=8, seed=7, env_seed=0, video=False, phase="smoke", stall="freeze", sensor_latency_ms=0)
@@ -67,6 +67,12 @@ def validate_plan(plan, family, mode, p, delta):
         expected.update(overlaps=[0,10,25,50])
     else:
         expected.update(model_id=MODEL, checkpoint_revision=REV)
+    if study:
+        expected["phase"]="study"
+        if future:
+            expected["cells"]=[dict(task=t,trial=i) for t in range(10) for i in range(10)]
+        else:
+            expected.update(tasks=list(range(10)),trials=10,episodes=300 if family=="h12" else 400)
     for key, value in expected.items():
         check(plan.get(key)==value, f"{family} plan mismatch: {key}")
 
