@@ -20,7 +20,7 @@ def audit(out,approved_sha):
     check(s["code_commit"]==code()["commit"] and s["approved_scope"] in ("oft","all"),"audit checkout")
     preflight(s,True,check_port=False)
     review=read(out/"oft-review.json")
-    check(review["subject"]=="oft" and review["status"]=="awaiting_review","review status")
+    check(review["subject"]==("oft-alignment-1" if s.get("alignment_stage")==1 else "oft") and review["status"]=="awaiting_review","review status")
     if s["approved_scope"]=="oft":
         excluded={"oft-review.json","smoke-summary.json","process.log"}
         files={str(p) for p in out.rglob("*") if p.is_file() and p.relative_to(out).as_posix() not in excluded}

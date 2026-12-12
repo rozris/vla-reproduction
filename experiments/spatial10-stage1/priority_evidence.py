@@ -73,7 +73,7 @@ def metrics(ep,c):
         rtts=[float(r["measured_rtt_s"]) for r in rows(tr/"inference_requests.csv")]
     check(n==len(actions) and 0<n<=220 and rtts and reason in ("success","policy_budget","prediction_unavailable"),"terminal")
     source_ages=([1000*a["source_age_s"] for a in actions] if family(c)=="future" else ages)
-    return dict(mean_source_age_ms=mean(source_ages),success=reason=="success",reason=reason,actions=n,physics_s=n*.05,success_physics_s=n*.05 if reason=="success" else None,
+    return dict(requests=len(rtts),mean_source_age_ms=mean(source_ages),success=reason=="success",reason=reason,actions=n,physics_s=n*.05,success_physics_s=n*.05 if reason=="success" else None,
                 mean_observation_age_ms=mean(ages),mean_alignment_error_ms=mean(errors),mean_rtt_ms=1000*mean(rtts),
                 episode_wall_s=wall)
 
