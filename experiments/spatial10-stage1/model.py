@@ -31,6 +31,9 @@ def send(channel, obj):
 def run(config, fd, *, local_t5=None):
     model=config["model"]
     spec=MODELS[model]
+    if config.get("allocation"):
+        from pi_device import cuda
+        cuda(config["allocation"])
     args=SimpleNamespace(model=model, checkpoint=config["checkpoint_dir"],suite="libero_spatial",
                          seed=7,denoising_steps=spec.denoising_steps,load_in_4bit=False,
                          dataset_stats=config.get("dataset_stats"),text_embeddings=config.get("text_embeddings"))
@@ -67,6 +70,9 @@ def run(config, fd, *, local_t5=None):
         require(dtypes and set(dtypes)=={"bfloat16"} and backend.policy._sample_kwargs=={"num_steps":10}
                 and not backend.policy._is_pytorch_model and len(jax.devices("gpu"))==1,"pi05 runtime")
         pi_runtime=dict(pi_v4=local.pi_v4_audit(config,jax.config.jax_enable_compilation_cache),pi_parameter_dtypes=dict(dtypes),pi_denoising_steps=10)
+        if config.get("allocation"):
+            from pi_device import jax_proof
+            pi_runtime["gpu_proof"]=jax_proof(config["allocation"],jax)
     if model=="gr00t_n16":
         from gr00t_contract import descriptor,instrument
         from native_trace import save

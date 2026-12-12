@@ -23,6 +23,9 @@ def server(configpath,out):
     from local_runtime import model_environment
     env=model_environment(c,env)
     env.pop("PYOPENGL_PLATFORM",None)
+    if c.get("allocation"):
+        env.pop("MUJOCO_EGL_DEVICE_ID",None)
+        if env["CUDA_VISIBLE_DEVICES"]!=c["allocation"]["uuid"]:raise ValueError("model isolation")
     with server_socket() as pair:
         parent,child=pair
         parent.settimeout(c.get("timeout_s",1800))

@@ -146,11 +146,13 @@ class Batch(unittest.TestCase):
             root=base/"h10"
             root.mkdir()
             output(root/"plan.json",{})
-            args=SimpleNamespace(parts="h10",seconds=3600,bytes=1000000,reserve=0,report=False)
+            device=dict(index=1,uuid="GPU-1")
+            args=SimpleNamespace(device=device,retune_h10=False,parts="h10",seconds=3600,bytes=1000000,reserve=0,report=False)
             calls=[]
-            def launch(cmd,env,*unused):
+            def launch(cmd,env,*unused,**kwargs):
                 calls.append(env["MEASUREMENT_PHASE"])
-                self.assertEqual(env["CUDA_VISIBLE_DEVICES"],"0")
+                self.assertEqual(env["CUDA_VISIBLE_DEVICES"],device["uuid"])
+                self.assertEqual(kwargs["device"],device)
                 if len(calls)==1:
                     self.assertFalse((root/"study.json").exists())
                     pin=sha(root/"plan.json")
@@ -158,8 +160,8 @@ class Batch(unittest.TestCase):
                 else:
                     self.assertEqual(read(root/"study.json"),study_scope(root))
                     output(root/"finished.json",{})
-            with patch.object(b,"RUNS",base),patch.object(b,"media"),patch.object(b,"inspect"),patch.object(b,"validate_pi"),patch.object(
-                b,"validate",return_value=(dict(part="h10",states={},cells=[{}]),dict(sim_python=sys.executable,models={"pi05":{}}))),patch.object(
+            with patch.object(b,"RUNS",base),patch.object(b,"probe"),patch.object(b,"media"),patch.object(b,"inspect"),patch.object(b,"validate_pi"),patch.object(
+                b,"validate",return_value=(dict(allocation=device,part="h10",states={},cells=[{}]),dict(sim_python=sys.executable,models={"pi05":{}}))),patch.object(
                 b,"initial_states",return_value={}),patch.object(b,"supervise",side_effect=launch),patch.object(
                 b,"restore",return_value={"a":1}),patch("builtins.input",return_value="yes"),patch("signal.signal"),patch("builtins.print"):
                 b.run(base,args)

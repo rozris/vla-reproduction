@@ -13,6 +13,7 @@ import time
 import uuid
 
 import paths
+import pi_device as hw
 from alignment_design import PI,stage_rows
 from batch import check,code,output,artifacts
 from inventory import read,sha
@@ -43,10 +44,13 @@ def selected(part,states,pins):
 
 def validate(root):
     p=read(root/"plan.json")
-    check(p["code"]==code() and p["gpu"]==UUID and p["profile_sha"]==sha(root/"profile.json"),"plan provenance")
+    check(p["code"]==code() and p["gpu"]==p["allocation"]["uuid"] and p["profile_sha"]==sha(root/"profile.json"),"plan provenance")
     profile=read(root/"profile.json")
     check(profile["code_commit"]==p["code"]["commit"] and profile["gpu0_uuid"]==UUID,"profile revision")
     c=profile["models"][PI]
+    check(c["allocation"]==p["allocation"]==read(root.parent/"allocation.json")["device"],"allocation drift")
+    check(p["compatibility"]==sha(root.parent/"compatibility-proof.json"),"GPU compatibility drift")
+    artifacts(read(root.parent/"compatibility-proof.json"))
     check(c["alignment_k8"] and c["generation_horizon"]==(12 if p["part"]=="h12" else 10),"H/K")
     check(p["source_profile"]==sha(RUNS/"priority-YJaBCiNJ/pi-smoke/approved-profile.json"),"profile drift")
     if p["part"]=="h12":
@@ -85,7 +89,7 @@ def approval(path,values):
     output(path,values)
 
 
-def prepare(root,part):
+def prepare(root,part,device):
     source=RUNS/"priority-YJaBCiNJ/pi-smoke"
     profile=read(source/"approved-profile.json")
     profile["code_commit"]=code()["commit"]
@@ -94,8 +98,12 @@ def prepare(root,part):
     validate_pi(c)
     check(profile["gpu0_uuid"]==UUID and c["priority_pi"],"pi profile")
     c.update(alignment_k8=True,generation_horizon=12 if part=="h12" else 10)
-    if part=="h12":
-        manifest=read(root.parent/"tuning/manifest.json")
+    c["allocation"]=device
+    c["gpu_proof"]=read(root.parent/"compatibility/h10-1.json")["gpu"]
+    check(c["gpu_proof"]["device"]==device,"compatibility device")
+    if part=="h12" or read(root.parent/"allocation.json")["retune"]:
+        manifest=read(root.parent/("tuning" if part=="h12" else "h10-tuning")/"manifest.json")
+        check(manifest["allocation"]==device,"tuning device")
         check(sha(manifest["path"])==manifest["sha256"] and
               not Path(manifest["path"]).samefile(c["runtime_assets"]["autotuning"]["path"]),"H12 tune")
         flags=shlex.split(c["runtime_env"]["XLA_FLAGS"])
@@ -107,7 +115,7 @@ def prepare(root,part):
     rows=selected(part,states,c["contract_sha256"])
     root.mkdir()
     output(root/"profile.json",profile)
-    output(root/"plan.json",dict(code=code(),gpu=UUID,part=part,states=states,cells=rows,
+    output(root/"plan.json",dict(code=code(),gpu=device["uuid"],allocation=device,compatibility=sha(root.parent/"compatibility-proof.json"),part=part,states=states,cells=rows,
            control_plan=sha(root.parent/"h10/plan.json") if part=="future" else None,
            technical=sha(root.parent/"probe-proof.json") if part=="h12" else None,
            profile_sha=sha(root/"profile.json"),source_profile=sha(source/"approved-profile.json")))
@@ -120,6 +128,7 @@ def inspect_episode(ep,row,c,done,phase):
     cfg=read(ep/"configuration.json")
     check(all(cfg[k]==c[k] for k in ("contracts","runtime_env","runtime_assets")),"profile binding")
     hello=read(ep/"handshake.json")
+    check(cfg["allocation"]==c["allocation"] and hello["gpu_proof"]==c["gpu_proof"],"episode allocation")
     check(hello["pi_parameter_dtypes"].get("bfloat16",0)>0,"empty BF16 parameter set")
     check(hello["pi_denoising_steps"]==10 and set(hello["pi_parameter_dtypes"])=={"bfloat16"},"sampler")
     result=verify_episode(ep,cond,phase)
@@ -168,10 +177,11 @@ def worker(root,end):
     from runtime import server
     from episode import episode
     from runtime import equivalent
-    check(os.environ.get("SPATIAL10_SUPERVISED")==str(os.getpgrp()) and os.environ["CUDA_VISIBLE_DEVICES"]=="0","GPU supervisor")
+    check(os.environ.get("SPATIAL10_SUPERVISED")==str(os.getpgrp()) ,"GPU supervisor")
     lease_watch(end+10)
     p,profile=approved(root)
     c=profile["models"][PI]
+    hw.activate(c["allocation"])
     done=restore(root)
     part=p["part"]
     pin=sha(root/"plan.json")
@@ -224,7 +234,8 @@ def worker(root,end):
             deps={d:prior[d]["sha256"] for d in row["requires"]}
             ep=session/cid
             started=time.time()
-            journal(root,"begin",phase=phase,cell=cid,coordinate=row["coordinate"])
+            concurrent=hw.oft_active(RUNS,c["allocation"])
+            journal(root,"begin",phase=phase,cell=cid,coordinate=row["coordinate"],oft_active=concurrent)
             try:
                 episode(ep,ch,instance,c,cond["task"],cond["p"],phase,trial=cond["trial"],
                         policy=cond["policy"],delta_pct=cond["delta_pct"])
@@ -234,6 +245,9 @@ def worker(root,end):
                 audit_s=time.time()-audit_start
                 m=metrics(ep,cond)
                 m["worker_elapsed_s"]=elapsed
+                m["oft_active_at_start"]=concurrent
+                m["oft_active_at_end"]=hw.oft_active(RUNS,c["allocation"])
+                m["gpu_uuid"]=c["allocation"]["uuid"]
                 proof=session/(cid+".json")
                 output(proof,dict(plan=pin,cell=cid,episode=str(ep),dependencies=deps,pins=pins,
                                   signatures={f:signature(f) for f in pins},metrics=m))
@@ -299,15 +313,19 @@ def media(base):
         break
 
 
-def probe(base,end,a):
+def probe(base,end,a,*,reference=False):
     source=RUNS/"priority-YJaBCiNJ/pi-smoke"
     ep=source/"pi05/fifo-smoke-0-0"
-    if (base/"probe-proof.json").exists():
-        artifacts(read(base/"probe-proof.json"))
+    device=a.device
+    proof=base/("compatibility-proof.json" if reference else "probe-proof.json")
+    stages=(("h10-tuning","compatibility") if a.retune_h10 else ("compatibility",)) if reference else ("tuning","probe")
+    if proof.exists():
+        artifacts(read(proof))
         return
-    for stage in ("tuning","probe"):
+    for stage in stages:
         target=base/stage
-        final=target/("manifest.json" if stage=="tuning" else "result.json")
+        tune=stage.endswith("tuning")
+        final=target/("manifest.json" if tune else "result.json")
         if (base/"STOP").exists():raise SystemExit("STOP requested")
         if final.exists():
             check(read(final)["spec"]==sha(base/(stage+".json")),"probe provenance")
@@ -320,13 +338,29 @@ def probe(base,end,a):
             for f in (target,base/(stage+".json"),base/(stage+"-approval.json")):
                 if f.exists():f.rename(archive/f.name)
         files=dict(profile=source/"approved-profile.json",wire=ep/"sent-00001.npz",configuration=ep/"configuration.json")
+        if reference:
+            from verify import request
+            cfg=read(files["configuration"])
+            files["reference"]=ep/"model/00001.npz"
+            receipt=read(source/"pi05-review.json")
+            check(receipt["subject"]==PI and receipt["code"]["commit"]=="861fc76b0cf822e27d1b7f4d30d24ac35fa0fce9",
+                  "unexpected GPU0 reference")
+            for f in (files["wire"],files["configuration"],files["reference"],ep/"model/00001.json",ep/"00001.json",ep/"00001.npz"):
+                check(receipt["artifacts"][str(f)]==sha(f),"reference SHA drift")
+            request(ep,1,cfg)
+            check(cfg["H"]==10 and cfg["conditions"]["K"]==10 and read(files["profile"])["gpu0_uuid"]==UUID,"GPU0 reference")
+        if a.retune_h10 and not tune:
+            tune10=read(base/"h10-tuning/manifest.json")
+            files["h10_autotune"]=Path(tune10["path"])
+            check(tune10["allocation"]==device and sha(files["h10_autotune"])==tune10["sha256"],"H10 tuning")
         if stage=="probe":
             m=read(base/"tuning/manifest.json")
             files["h12_autotune"]=Path(m["path"])
             check(sha(files["h12_autotune"])==m["sha256"],"tune drift")
         spec=base/(stage+".json")
-        options=dict(gpu_uuid=UUID,deadline=end-20,seconds=int(end-time.time())-60,reserve_bytes=a.reserve,
+        options=dict(gpu_uuid=device["uuid"],allocation=device,deadline=end-20,seconds=int(end-time.time())-60,reserve_bytes=a.reserve,
                      budget_bytes=a.bytes-disk_bytes(base),code=code()["commit"])
+        if reference:options["reference_seed"]=cfg["conditions"]["sampling"]["seed"]
         for k,v in files.items():
             options[k]=str(v)
             options[k+"_sha256"]=sha(v)
@@ -336,9 +370,9 @@ def probe(base,end,a):
         check(read(spec)["seconds"]<=end-time.time() and read(spec)["budget_bytes"]<=a.bytes,"probe lease")
         if (base/"STOP").exists():raise SystemExit("STOP requested")
         subprocess.run([sys.executable,HERE.with_name("pi_horizon_probe.py"),spec,target,
-                        "--approved-sha",sha(spec),*(["--tune"] if stage=="tuning" else [])],check=True)
-    print(read(base/"probe/result.json"))
-    output(base/"probe-proof.json",{str(f):sha(f) for d in ("tuning","probe")
+                        "--approved-sha",sha(spec),*(["--tune"] if tune else [])],check=True)
+    print(read(base/stages[-1]/"result.json"))
+    output(proof,{str(f):sha(f) for d in stages
           for f in [base/(d+".json"),base/(d+"-approval.json"),*(base/d).glob("*")] if f.is_file()})
 
 
@@ -373,26 +407,30 @@ def run(base,a):
     check(parts==[k for k in COUNTS if k in parts] and parts,"unordered/unknown stages")
     check(a.seconds>180 and a.bytes>0 and a.reserve>=0,"resource limits")
     check(not subprocess.check_output(["git","-C",paths.ROOT,"status","--porcelain"]),"dirty checkout")
-    for lock in RUNS.glob("time-alignment-*/study/runner.lock"):
-        with lock.open() as f:
-            try:fcntl.flock(f,fcntl.LOCK_SH|fcntl.LOCK_NB)
-            except BlockingIOError:raise RuntimeError("OFT runner still active: "+str(lock))
+    device=a.device
+    concurrent=hw.oft_active(RUNS,device)
+    binding=dict(device=device,retune=a.retune_h10)
+    if (base/"allocation.json").exists():
+        check(read(base/"allocation.json")==binding,"GPU or tuning mode changed; use a fresh D")
     media(base)
     used=disk_bytes(base)
     check(used<a.bytes and shutil.disk_usage(base).free>=a.reserve+a.bytes-used,"capacity")
     leases=sorted(base.glob("lease-*.json"))
     lease=base/f"lease-{len(leases):06}.json"
-    approval(lease,dict(parts=parts,counts=COUNTS,commit=code()["commit"],gpu0=UUID,
+    approval(lease,dict(parts=parts,counts=COUNTS,commit=code()["commit"],allocation=binding,oft_at_start=concurrent,
              seconds=a.seconds,total_bytes=a.bytes,reserve=a.reserve,prior=sha(leases[-1]) if leases else None))
     import signal
     def shutdown(signum,frame):raise SystemExit(128+signum)
     signal.signal(signal.SIGHUP,shutdown)
     signal.signal(signal.SIGTERM,shutdown)
+    if not (base/"allocation.json").exists():output(base/"allocation.json",binding)
     end=time.time()+a.seconds
-    env=dict(os.environ,CUDA_VISIBLE_DEVICES="0",CUDA_DEVICE_ORDER="PCI_BUS_ID",MUJOCO_GL="egl",
-             PYOPENGL_PLATFORM="egl",MUJOCO_EGL_DEVICE_ID="0",HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",
-             PYTHONHASHSEED="7",PYTHONDONTWRITEBYTECODE="1",
+    env=dict(os.environ,**hw.environment(device,base),PYTHONHASHSEED="7",MUJOCO_GL="egl",
+             PYOPENGL_PLATFORM="egl",PYTHONDONTWRITEBYTECODE="1",
              PYTHONPATH=os.pathsep.join(map(str,[paths.ROOT/"openvla-oft",paths.ROOT/"LIBERO"])))
+    env.pop("MUJOCO_EGL_DEVICE_ID",None)
+    if (base/"STOP").exists():return
+    probe(base,end,a,reference=True)
     blocked=[]
     for part in parts:
         if (base/"STOP").exists() or time.time()+180>end:return
@@ -407,11 +445,11 @@ def run(base,a):
         if part=="future":
             check(len(restore(base/"h10"))==400,"H10 required")
             check((base/"h10/finished.json").exists(),"finish H10 before Future")
-        if not root.exists():prepare(root,part)
+        if not root.exists():prepare(root,part,device)
         elif not (root/"plan.json").exists():
             check(not (root/"approval.json").exists() and not (root/"ledger").exists(),"missing plan")
             root.rename(base/("incomplete-"+uuid.uuid4().hex))
-            prepare(root,part)
+            prepare(root,part,device)
         elif not (root/"ledger").exists():
             check(not (root/"approval.json").exists(),"missing approved ledger")
             (root/"ledger").mkdir()
@@ -419,7 +457,8 @@ def run(base,a):
         check(p["part"]==part and Path(profile["sim_python"]).absolute()==Path(sys.executable).absolute(),"part/simulator")
         check(initial_states()==p["states"],"initial state changed")
         inspect(profile,True,{PI})
-        if part!="h12":validate_pi(profile["models"][PI])
+        check(p["allocation"]==device,"approved plan GPU")
+        if part!="h12" and not a.retune_h10:validate_pi(profile["models"][PI])
         print(part,len(p["cells"]),root/"plan.json",flush=True)
         approval(root/"approval.json",dict(plan=sha(root/"plan.json"),decision="yes"))
         if (root/"finished.json").exists():
@@ -437,13 +476,16 @@ def run(base,a):
             if time.time()+180>end or (base/"STOP").exists():return
             env["MEASUREMENT_PHASE"]=part+" "+phase
             journal(root,"lease",phase=phase,lease=sha(lease),end=end)
-            supervise([sys.executable,HERE,"worker",root,str(end-25)],env,UUID,base,a.reserve,
-                      end-time.time()-30,a.bytes)
+            supervise([sys.executable,HERE,"worker",root,str(end-25)],env,device["uuid"],base,a.reserve,
+                      end-time.time()-30,a.bytes,device=device)
             if not (gate if phase=="Smoke" else root/"finished.json").exists():return
     status(base)
     if a.report and not (base/"STOP").exists():
-        from pi_report import report
-        report(base)
+        if hw.oft_active(RUNS,device):
+            print("Report deferred until OFT finishes")
+        else:
+            from pi_report import report
+            report(base)
     check(not blocked,"incomplete H12 technical gate")
 
 
@@ -458,6 +500,9 @@ def main():
         if op=="worker":q.add_argument("end",type=float)
         if op=="run":
             for name in ("seconds","bytes","reserve"):q.add_argument("--"+name,type=int,required=True)
+            q.add_argument("--gpu-index",type=int,choices=(0,1),required=True)
+            q.add_argument("--gpu-uuid",required=True)
+            q.add_argument("--retune-h10",action="store_true")
             q.add_argument("--parts",default="h10,h12,future")
             q.add_argument("--report",action="store_true")
     a=parser.parse_args()
@@ -471,8 +516,14 @@ def main():
                       CUDA_VISIBLE_DEVICES="",PYTHONDONTWRITEBYTECODE="1")
     if a.op=="report":
         from pi_report import report
-        media(base)
-        return report(base)
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            for index in (0,1):
+                f=stack.enter_context((RUNS/f".pi-k8-{index}.lock").open("a"))
+                fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            hw.oft_active(RUNS)
+            media(base)
+            return report(base)
     if a.op=="preflight":
         media(base)
         profile=read(RUNS/"priority-YJaBCiNJ/pi-smoke/approved-profile.json")
@@ -480,8 +531,10 @@ def main():
         validate_pi(profile["models"][PI])
         print("states",len(initial_states()),"free",shutil.disk_usage(base).free)
         return
-    with (RUNS/".pi-k8.lock").open("a") as lock:
+    a.device=hw.discover(a.gpu_index,a.gpu_uuid)
+    with (RUNS/f".pi-k8-{a.gpu_index}.lock").open("a") as lock,(base/"runner.lock").open("a") as runlock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        fcntl.flock(runlock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         run(base,a)
 
 

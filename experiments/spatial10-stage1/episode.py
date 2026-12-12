@@ -90,6 +90,13 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
                  phase=phase,model=model,H=h,language=language,start_state=world.telemetry(),contracts=pins)
         if model=="gr00t_n16":
             cfg.update({k:config[k] for k in ("checkpoint_dir","upstream","gr00t_provenance_review","gr00t_review_sha256")})
+        if config.get("allocation"):
+            from pi_device import active_display
+            cfg["allocation"]=config["allocation"]
+            cfg["renderer"]=active_display.current(world)
+            if shadow is not None:
+                cfg["shadow_renderer"]=active_display.current(shadow)
+                active_display.current(world)
         cfg.update(rpc(ch,command="begin",episode=str(root),config=cfg))
         output(root/"configuration.json",cfg)
         seq=0

@@ -68,22 +68,28 @@ def inspect(spec,verify,selected=None):
     return estimates
 
 
-def query(*args):
-    return subprocess.check_output(["nvidia-smi","-i","0",*args,"--format=csv,noheader,nounits"],text=True).strip()
+def query(*args,index=0):
+    return subprocess.check_output(["nvidia-smi","-i",str(index),*args,"--format=csv,noheader,nounits"],text=True).strip()
 
 
-def gpu(uuid,own=None):
-    check(query("--query-gpu=uuid")==uuid,"GPU0 UUID mismatch")
-    for row in query("--query-compute-apps=pid").splitlines():
+def gpu(uuid,own=None,*,index=0):
+    check(query("--query-gpu=uuid",index=index)==uuid,"GPU UUID mismatch")
+    for row in query("--query-compute-apps=pid",index=index).splitlines():
         try: pgid=os.getpgid(int(row))
         except ProcessLookupError:continue
-        check(own is not None and pgid==own,"foreign GPU0 process")
+        check(own is not None and pgid==own,"foreign GPU process")
 
 
-def supervise(cmd,env,uuid,root,reserved,timeout,budget):
+def supervise(cmd,env,uuid,root,reserved,timeout,budget,*,device=None):
+    index=0
+    if device is not None:
+        from pi_device import discover
+        index=device["index"]
+        check(device==discover(index,uuid) and env["CUDA_VISIBLE_DEVICES"]==uuid and
+              env["CUDA_DEVICE_ORDER"]=="PCI_BUS_ID","supervisor allocation")
     for _ in range(10):
-        gpu(uuid)
-        check(int(query("--query-gpu=utilization.gpu"))==0,"GPU0 is busy")
+        gpu(uuid,index=index)
+        check(int(query("--query-gpu=utilization.gpu",index=index))==0,"GPU is busy")
         time.sleep(1)
     # Pass the supervisor proof in the child, after setsid. No inherited terminal group.
     bootstrap='import os,sys;os.environ["SPATIAL10_SUPERVISED"]=str(os.getpgrp());os.execv(sys.argv[1],sys.argv[1:])'
@@ -93,13 +99,13 @@ def supervise(cmd,env,uuid,root,reserved,timeout,budget):
         last_size_check=0.0
         try:
             while proc.poll() is None:
-                gpu(uuid,proc.pid)
+                gpu(uuid,proc.pid,index=index)
                 check(shutil.disk_usage(root).free>reserved,"insufficient free space")
                 check(time.monotonic()-started<timeout,"Smoke timed out")
                 if time.monotonic()-last_size_check>=30:
                     used=disk_bytes(root)
                     if "MEASUREMENT_PHASE" in env:
-                        print("GPU0 utilization %, used MiB:",query("--query-gpu=utilization.gpu,memory.used"),flush=True)
+                        print(f"GPU{index} utilization %, used MiB:",query("--query-gpu=utilization.gpu,memory.used",index=index),flush=True)
                     print(f"{env.get('MEASUREMENT_PHASE','Smoke')} running: {time.monotonic()-started:.0f}s, {used}/{budget} bytes; {log.name}",flush=True)
                     check(used<budget,"approved run storage budget reached")
                     last_size_check=time.monotonic()

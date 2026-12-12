@@ -100,6 +100,11 @@ def verify_episode(ep,conditions,phase):
             and hello["seed"]==conditions["sampling"]["seed"] and hello["upstream"]==spec.revision
             and hello["denoising_steps"]==spec.denoising_steps and hello["horizon"]==h and (alignment or h==spec.chunk_size),
             "runtime handshake")
+    if cfg.get("allocation"):
+        from pi_device import audit
+        audit(cfg["allocation"],cfg["renderer"],hello["gpu_proof"])
+        if policy in ("oracle","gain_mismatch"):
+            audit(cfg["allocation"],cfg["shadow_renderer"],hello["gpu_proof"])
     require(hello["contracts"]=={k:sha(Path(path)) for k,path in cfg["contracts"].items()},"runtime contracts")
     for key, filename in [("immutable_checkpoint_contract_sha256","checkpoint"),("sampling_config_sha256","sampling")]:
         require(sha(Path(cfg["contracts"][filename]))==group[key],"model contract "+key)
