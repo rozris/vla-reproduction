@@ -47,6 +47,13 @@ def validate(root):
     profile=read(root/"profile.json")
     c=profile["models"][PI]
     check(c["alignment_k8"] and c["generation_horizon"]==(12 if p["part"]=="h12" else 10),"H/K")
+    if p["part"]=="h12":
+        proof=root.parent/"probe-proof.json"
+        check(p["technical"]==sha(proof),"H12 evidence changed")
+        artifacts(read(proof))
+        manifest=read(root.parent/"tuning/manifest.json")
+        tune=c["runtime_assets"]["autotuning"]
+        check(tune=={k:manifest[k] for k in tune} and sha(tune["path"])==tune["sha256"],"H12 autotuning mismatch")
     check(p["cells"]==selected(p["part"],p["states"],c["contract_sha256"]),"canonical plan")
     return p,profile
 
@@ -74,6 +81,7 @@ def approval(path,values):
 def prepare(root,part):
     source=RUNS/"priority-YJaBCiNJ/pi-smoke"
     profile=read(source/"approved-profile.json")
+    profile["code_commit"]=code()["commit"]
     inspect(profile,True,{PI})
     c=profile["models"][PI]
     validate_pi(c)
@@ -93,6 +101,7 @@ def prepare(root,part):
     root.mkdir()
     output(root/"profile.json",profile)
     output(root/"plan.json",dict(code=code(),gpu=UUID,part=part,states=states,cells=rows,
+           technical=sha(root.parent/"probe-proof.json") if part=="h12" else None,
            profile_sha=sha(root/"profile.json"),source_profile=sha(source/"approved-profile.json")))
     (root/"ledger").mkdir()
 
@@ -118,6 +127,11 @@ def restore(root,deep=False):
     if p["part"]=="future":
         done=restore(root.parent/"h10",deep)
         check(len(done)==400,"H10 controls incomplete")
+    if (root/"study.json").exists():
+        check(read(root/"study.json")==study_scope(root),"Study scope")
+        if deep:artifacts(read(root/"smoke.json")["artifacts"])
+    else:
+        check(not list((root/"ledger").glob("*.json")),"unapproved completion")
     for row in p["cells"]:
         cid=row["cell_id"]
         path=root/"ledger"/(cid+".json")
@@ -166,7 +180,25 @@ def worker(root,end):
         check(read(root/"study.json")==study_scope(root),"study approval")
         artifacts(read(gate)["artifacts"])
         rows=[r for r in p["cells"] if r["cell_id"] not in done]
-    if not rows:return
+    if not rows:
+        if not smoke and not (root/"finished.json").exists():
+            output(root/"finished.json",dict(time=time.time(),plan=pin,recovered=True))
+        return
+    if smoke and part=="h10":
+        from runtime import run as diagnostics
+        diagnostics(config,session)
+        home=session/PI
+        check("InterruptedAttempt" in read(home/"interrupted/invalid.json")["reason"],"interruption")
+        for row in rows:
+            x=row["coordinate"]
+            inspect_episode(home/f"fifo-smoke-{x['task']}-{x['p']}",row,c,{},"fifo-smoke")
+        for label in ("official-sync-0-0","official-sync-6-0","restart","new-attempt","alternate-prefix","extra-capture"):
+            ep=home/label
+            cfg=read(ep/"configuration.json")
+            check(verify_episode(ep,cfg["conditions"],cfg["phase"])==read(ep/"audit.json"),"diagnostic audit")
+        files={str(f):sha(f) for f in home.rglob("*") if f.is_file()}
+        output(gate,dict(plan=pin,artifacts=files,cases=14,restart=True))
+        return
     phase="alignment-smoke" if smoke else "study"
     prior=smoke_done if smoke else done
     durations=[]
@@ -204,7 +236,7 @@ def worker(root,end):
                 journal(root,"invalid",phase=phase,cell=cid,reason=repr(exc))
                 raise
     if smoke:
-        target=rows[0]
+        target=rows[-1] if part=="h12" else rows[0]
         cond=target["conditions"]
         restart=session/"restart"
         with server(config,session) as (ch,other):
@@ -226,6 +258,9 @@ def study_scope(root):
 
 
 def media(base):
+    tools=BASE/"simple-time-tools/ffmpeg-0.6.0/bin"
+    if not shutil.which("ffmpeg") and os.access(tools/"ffmpeg",os.X_OK):
+        os.environ["PATH"]=str(tools)+os.pathsep+os.environ["PATH"]
     if not shutil.which("ffmpeg"):
         try:
             import imageio_ffmpeg
@@ -239,6 +274,18 @@ def media(base):
         check(link.samefile(target),"ffmpeg symlink")
         os.environ["PATH"]=str(folder)+os.pathsep+os.environ["PATH"]
     subprocess.run(["ffmpeg","-version"],stdout=subprocess.DEVNULL,check=True)
+    from inventory import ROOTS
+    videos=sorted((RUNS/ROOTS["future"]).glob("*/attempt-*/task*-trial*/physics.mp4"))
+    for f in videos:
+        ep=f.parent
+        marker=ep.parent.parent/(ep.name+".json")
+        if not marker.exists() or (ep.parent.parent/read(marker)["episode"]).resolve()!=ep.resolve():continue
+        frames=subprocess.check_output(["ffmpeg","-v","error","-xerror","-nostdin","-i",f,"-map","0:v:0",
+              "-vsync","0","-f","null","-","-progress","pipe:1"],text=True)
+        counts=[int(line.split("=")[1]) for line in frames.splitlines() if line.startswith("frame=")]
+        check(counts and counts[-1]==read(ep/"episode.json")["applied"],"video frame count: "+str(f))
+        print("ffmpeg decode",f,counts[-1])
+        break
 
 
 def probe(base,end,a):
@@ -253,7 +300,13 @@ def probe(base,end,a):
         if final.exists():
             check(read(final)["spec"]==sha(base/(stage+".json")),"probe provenance")
             continue
-        check(not target.exists(),"incomplete probe; preserve directory and use a new technical attempt")
+        if target.exists() or (base/(stage+".json")).exists():
+            # Unpublished attempts cannot back a plan. Preserve them outside the new attempt.
+            check(not (base/"h12").exists(),"missing proof for published H12")
+            archive=base/("incomplete-"+uuid.uuid4().hex)
+            archive.mkdir()
+            for f in (target,base/(stage+".json"),base/(stage+"-approval.json")):
+                if f.exists():f.rename(archive/f.name)
         files=dict(profile=source/"approved-profile.json",wire=ep/"sent-00001.npz",configuration=ep/"configuration.json")
         if stage=="probe":
             m=read(base/"tuning/manifest.json")
@@ -313,10 +366,17 @@ def run(base,a):
              PYOPENGL_PLATFORM="egl",MUJOCO_EGL_DEVICE_ID="0",HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",
              PYTHONHASHSEED="7",PYTHONDONTWRITEBYTECODE="1",
              PYTHONPATH=os.pathsep.join(map(str,[paths.ROOT/"openvla-oft",paths.ROOT/"LIBERO"])))
+    blocked=[]
     for part in parts:
         if (base/"STOP").exists() or time.time()+180>end:return
         root=base/part
-        if part=="h12":probe(base,end,a)
+        if part=="h12":
+            try:probe(base,end,a)
+            except subprocess.CalledProcessError as exc:
+                journal(base,"blocked",part=part,reason=str(exc))
+                blocked.append(part)
+                print("H12 blocked. See tuning/probe logs.",flush=True)
+                continue
         if part=="future":check(len(restore(base/"h10"))==400,"H10 required")
         if not root.exists():prepare(root,part)
         p,profile=validate(root)
@@ -346,6 +406,7 @@ def run(base,a):
     if a.report:
         from pi_report import report
         report(base)
+    check(not blocked,"incomplete H12 technical gate")
 
 
 def main():
