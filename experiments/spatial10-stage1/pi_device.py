@@ -113,6 +113,12 @@ def log_egl(event,**data):
     print(json.dumps(dict(egl_event=event,**data),sort_keys=True),flush=True)
 
 
+def query_nv(attrib,handle,get_error):
+    value=ct.c_ssize_t(-1)  # EGLAttrib is pointer-sized
+    ok=attrib(handle,0x323A,ct.byref(value))
+    return dict(ok=ok,handle=value.value,error=hex(get_error()))
+
+
 def nv_identity(handle,device,lib):
     # EGL_CUDA_DEVICE_NV returns a CUdevice, not an EGL index or nvidia-smi index.
     # Only query metadata on the single UUID-isolated visible device.
@@ -180,9 +186,7 @@ class Display:
             row=dict(index=i,extensions=extensions,extensions_error=hex(self.lib.eglGetError()),drm=[])
             if "EGL_NV_device_cuda" in extensions:
                 attrib=proc("eglQueryDeviceAttribEXT",I,P,I,ct.POINTER(ct.c_ssize_t))
-                value=ct.c_ssize_t(-1)
-                ok=attrib(handle,0x323A,ct.byref(value))
-                row["nv"]=dict(ok=ok,handle=value.value,error=hex(self.lib.eglGetError()))
+                row["nv"]=query_nv(attrib,handle,self.lib.eglGetError)
             if "EGL_EXT_device_persistent_id" in extensions:
                 binary=proc("eglQueryDeviceBinaryEXT",I,P,I,I,P,ct.POINTER(I))
                 data=ct.create_string_buffer(16)

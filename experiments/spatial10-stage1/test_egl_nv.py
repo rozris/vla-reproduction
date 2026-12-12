@@ -28,6 +28,16 @@ def driver(uid=GPU1,pci=PCI1):
 
 
 class EGLTests(unittest.TestCase):
+    def test_extension_query(self):
+        import ctypes as ct
+        def call(device,attr,value):
+            self.assertEqual((device,attr),(72,0x323A))
+            self.assertEqual(ct.sizeof(value._obj),ct.sizeof(ct.c_void_p))
+            value._obj.value=0
+            return 1
+        self.assertEqual(hw.query_nv(call,72,lambda:0x3000),dict(ok=1,handle=0,error="0x3000"))
+        self.assertEqual(hw.query_nv(lambda *args:0,71,lambda:0x3004),dict(ok=0,handle=-1,error="0x3004"))
+
     def test_visible_zero_is_physical_one(self):
         lib=driver()
         self.assertEqual(hw.resolve(DEVICE,OBSERVED,lib),(1,(GPU1,PCI1)))
