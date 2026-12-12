@@ -99,14 +99,19 @@ def jax_proof(device,jax):
     return evidence
 
 
+def matches_target(device,identity):
+    uid,bus=identity
+    if uid!=device["uuid"] and bus!=device["pci"]:
+        return False
+    check(uid in (None,device["uuid"]) and bus in (None,device["pci"]),"conflicting EGL identity")
+    return True
+
+
 def select(device,identities):
-    matches=[]
-    for index,(uid,bus) in enumerate(identities):
-        if uid==device["uuid"] or bus==device["pci"]:
-            check(uid in (None,device["uuid"]) and bus in (None,device["pci"]),"conflicting EGL identity")
-            matches.append(index)
-    check(len(matches)==1,"EGL UUID/DRM PCI/NV CUDA cannot uniquely identify target; no ordinal fallback")
-    return matches[0]
+    matches=[i for i,identity in enumerate(identities) if matches_target(device,identity)]
+    check(len(matches)==1,"EGL UUID/DRM PCI cannot uniquely identify target; no ordinal fallback")
+    index,=matches
+    return index
 
 
 def log_egl(event,**data):
@@ -144,19 +149,47 @@ def merge_identity(uid,bus,nv):
 
 
 def resolve(device,records,lib):
-    identities=[]
-    for row in records:
+    candidates=[]
+    for index,row in enumerate(records):
         bus=None
-        for info in row["drm"]:
-            value=Path(info.get("sysfs","")).name
-            if ":" in value:
-                check(bus in (None,pci(value)),"ambiguous DRM device")
-                bus=pci(value)
         attr=row.get("nv",{})
-        nv=nv_identity(attr["handle"],device,lib) if attr.get("ok") else None
-        identities.append(merge_identity(row.get("uuid"),bus,nv))
-    index=select(device,identities)
-    return index,identities[index]
+        uid=row.get("uuid")
+        try:
+            for info in row["drm"]:
+                value=Path(info.get("sysfs","")).name
+                if ":" in value:
+                    check(bus in (None,pci(value)),"ambiguous DRM device")
+                    bus=pci(value)
+            nv=nv_identity(attr["handle"],device,lib) if attr.get("ok") else None
+            identity=merge_identity(uid,bus,nv)
+            # Check even lower-priority aliases before accepting a CUDA match.
+            match=matches_target(device,identity)
+        except ValueError as exc:
+            log_egl("candidate_rejected",index=index,record=row,reason=str(exc))
+            raise
+        candidates.append(dict(index=index,egl_uuid=uid,drm_pci=bus,nv_query=attr,
+                               verified_cuda=nv,identity=identity,match=match))
+
+    verified=[c["index"] for c in candidates if c["verified_cuda"] is not None and c["match"]]
+    method="nv_cuda" if verified else "uuid_drm"
+    try:
+        if verified:
+            check(len(verified)==1,"multiple verified EGL_NV_device_cuda candidates")
+            chosen,=verified
+        else:
+            chosen=select(device,[c["identity"] for c in candidates])
+    except ValueError as exc:
+        log_egl("selection_failed",method=method,candidates=candidates,reason=str(exc))
+        raise
+    for candidate in candidates:
+        if candidate["index"]==chosen:
+            candidate["decision"]="selected_"+method
+        elif candidate["match"]:
+            candidate["decision"]="same_gpu_alias_without_verified_cuda"
+        else:
+            candidate["decision"]="no_target_match"
+    log_egl("selection",method=method,chosen=chosen,candidates=candidates)
+    return chosen,candidates[chosen]["identity"]
 
 
 class Display:

@@ -45,6 +45,37 @@ class EGLTests(unittest.TestCase):
         self.assertEqual(lib.cuDeviceGetUuid.call_args.args[1].value,0)
         self.assertEqual(hw.resolve(DEVICE,OBSERVED[::-1],lib)[0],3)
 
+    def test_nv_preferred_over_same_gpu_aliases_in_any_order(self):
+        drm=dict(drm=[dict(sysfs="/devices/"+PCI1)])
+        for alias in (drm,dict(drm=[],uuid=GPU1),dict(drm,nv=dict(ok=0,handle=-1))):
+            for rows,chosen in (([alias,OBSERVED[1]],1),([OBSERVED[1],alias],0)):
+                with self.subTest(rows=rows),patch.object(hw,"log_egl") as log:
+                    self.assertEqual(hw.resolve(DEVICE,rows,driver()),(chosen,(GPU1,PCI1)))
+                    selection=log.call_args.kwargs
+                    self.assertEqual(selection["method"],"nv_cuda")
+                    self.assertEqual(selection["chosen"],chosen)
+                    self.assertEqual(selection["candidates"][chosen]["nv_query"]["handle"],0)
+                    self.assertEqual(selection["candidates"][1-chosen]["decision"],
+                                     "same_gpu_alias_without_verified_cuda")
+
+    def test_ambiguous_nv_never_falls_back_to_unique_drm(self):
+        rows=[OBSERVED[1],dict(drm=[dict(sysfs="/devices/"+PCI1)]),OBSERVED[1]]
+        with self.assertRaisesRegex(ValueError,"multiple verified"):
+            hw.resolve(DEVICE,rows,driver())
+
+    def test_conflicting_secondary_alias_blocks_nv(self):
+        conflict=dict(uuid=hw.UUID,drm=[dict(sysfs="/devices/"+PCI1)])
+        with self.assertRaisesRegex(ValueError,"conflicting EGL identity"):
+            hw.resolve(DEVICE,[OBSERVED[1],conflict],driver())
+
+    def test_no_nv_requires_unique_legacy_match(self):
+        drm=dict(drm=[dict(sysfs="/devices/"+PCI1)])
+        lib=driver()
+        self.assertEqual(hw.resolve(DEVICE,[OBSERVED[0],drm],lib),(1,(None,PCI1)))
+        with self.assertRaisesRegex(ValueError,"uniquely"):
+            hw.resolve(DEVICE,[OBSERVED[0],drm,dict(drm=[],uuid=GPU1)],lib)
+        lib.cuDeviceGet.assert_not_called()
+
     def test_wrong_device_or_conflict(self):
         for lib in (driver(hw.UUID),driver(pci="0000:98:00.0")):
             with self.assertRaises(ValueError):hw.resolve(DEVICE,OBSERVED,lib)
