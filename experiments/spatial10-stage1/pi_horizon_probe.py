@@ -44,6 +44,9 @@ def worker(spec,root,h,attempt):
         weights.update(np.asarray(array).tobytes())
     seed=spec.get("reference_seed",7)
     policy._rng=jax.random.key(seed)
+    if "reference_seed" in spec:
+        initial=hashlib.sha256(np.asarray(jax.random.key_data(policy._rng)).tobytes()).hexdigest()
+        check(initial==spec["reference_rng"],"archived JAX initial key differs")
     with np.load(spec["wire"],allow_pickle=False) as z:
         obs=dict(z)
     _,key=jax.random.split(policy._rng)

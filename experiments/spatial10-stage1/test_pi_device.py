@@ -73,7 +73,7 @@ class Isolation(unittest.TestCase):
         lib.cuDeviceGetUuid.side_effect=lambda buf,*a:setattr(buf,"raw",uuid.UUID(UID[4:]).bytes) or 0
         gpu=SimpleNamespace(device_kind=D["name"],id=0,client=SimpleNamespace(platform_version="CUDA"))
         jax=SimpleNamespace(devices=lambda k:[gpu],__version__="fixture")
-        with TemporaryDirectory() as d,patch.dict(os.environ,hw.environment(D,Path(d))),patch("ctypes.CDLL",return_value=lib):
+        with TemporaryDirectory() as d,patch.dict(os.environ,hw.environment(D,Path(d))),patch("ctypes.CDLL",return_value=lib),patch("importlib.metadata.version",return_value="fixture"):
             model=hw.jax_proof(D,jax)
             self.assertEqual(model["jax_id"],0)
             with self.assertRaises(ValueError):hw.cuda(dict(D,pci="0000:00:00.0"))

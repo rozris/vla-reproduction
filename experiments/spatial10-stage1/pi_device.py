@@ -83,7 +83,18 @@ def jax_proof(device,jax):
     evidence=cuda(device)
     gpu,=jax.devices("gpu")
     check(gpu.id==0 and gpu.device_kind==device["name"],"JAX GPU mismatch")
-    evidence.update(jax=jax.__version__,jax_id=gpu.id,platform_version=gpu.client.platform_version)
+    from importlib.metadata import version
+    evidence.update(jax=jax.__version__,jaxlib=version("jaxlib"),jax_id=gpu.id,
+                    platform_version=gpu.client.platform_version)
+    # Record the loaded CUDA runtime when dynamically linked. Do not load an unrelated toolkit.
+    runtimes={line.split()[-1] for line in Path("/proc/self/maps").read_text().splitlines()
+              if "/libcudart.so" in line and line.split()[-1].startswith("/")}
+    check(len(runtimes)<=1,"ambiguous loaded CUDA runtime")
+    evidence["cuda_runtime"]=None
+    if runtimes:
+        api=ct.c_int()
+        check(ct.CDLL(runtimes.pop()).cudaRuntimeGetVersion(ct.byref(api))==0,"CUDA runtime query")
+        evidence["cuda_runtime"]=api.value
     return evidence
 
 

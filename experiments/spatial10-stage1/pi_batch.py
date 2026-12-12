@@ -352,7 +352,11 @@ def probe(base,end,a,*,reference=False):
                   "unexpected GPU0 reference")
             for f in (files["wire"],files["configuration"],files["reference"],ep/"model/00001.json",ep/"00001.json",ep/"00001.npz"):
                 check(receipt["artifacts"][str(f)]==sha(f),"reference SHA drift")
-            request(ep,1,cfg)
+            meta,_=request(ep,1,cfg)
+            prior=read(files["profile"])["models"][PI]
+            check(meta["before"]==cfg["initial_rng"] and cfg["contracts"]==prior["contracts"] and
+                  cfg["runtime_assets"]==prior["runtime_assets"] and cfg["runtime_env"]==prior["runtime_env"],
+                  "GPU0 reference runtime")
             check(cfg["H"]==10 and cfg["conditions"]["K"]==10 and read(files["profile"])["gpu0_uuid"]==UUID,"GPU0 reference")
         if a.retune_h10 and not tune:
             tune10=read(base/"h10-tuning/manifest.json")
@@ -365,7 +369,9 @@ def probe(base,end,a,*,reference=False):
         spec=base/(stage+".json")
         options=dict(gpu_uuid=device["uuid"],allocation=device,deadline=end-20,seconds=int(end-time.time())-60,reserve_bytes=a.reserve,
                      budget_bytes=a.bytes-disk_bytes(base),code=code()["commit"])
-        if reference:options["reference_seed"]=cfg["conditions"]["sampling"]["seed"]
+        if reference:
+            options["reference_seed"]=cfg["conditions"]["sampling"]["seed"]
+            options["reference_rng"]=cfg["initial_rng"]
         for k,v in files.items():
             options[k]=str(v)
             options[k+"_sha256"]=sha(v)
