@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 
 import paths
 from batch import check,code
@@ -45,7 +46,9 @@ def audit(out,approved_sha):
     a1=compare(Path(s["old_a1"]),out/"a1",Path(s["old_h12_tree"]),Path(s["old_a1_plan"]),
                out/"h12-fifo-0-0/plan.json")
     check(a1==read(out/"a1-bridge.json"),"A1 bridge replay")
+    fifo_only=s.get("fifo_only",False)
     for family,mode,p,d in groups():
+        if fifo_only and family!="h8":continue
         group=out/f"{family}-{mode}-{p}-{d}"
         validate_plan(read(group/"plan.json"),family,mode,p,d)
         root=group/"attempt"
@@ -66,14 +69,31 @@ def audit(out,approved_sha):
                     check(read(ep/"oracle-sync.json")==dict(status="PASS",sync=str(sync.relative_to(out)),oracle=ep.name),"Oracle receipt")
             if family=="h12":
                 check(prefix(root,task)==read(root/f"prefix-{task}.json"),"H12 prefix receipt")
-    check(read(out/"oft-complete.json")==dict(extension_cells=66,capture_pairs=6,a1_horizons=[8,12],episodes=expected),
-          "72-episode schedule")
-    print("PASS: fixed A1, 66 extension episodes, 6 capture pairs. Human review pending.")
+    check(read(out/"oft-complete.json")==dict(extension_cells=12 if fifo_only else 66,capture_pairs=2 if fifo_only else 6,a1_horizons=[8,12],episodes=expected),
+          "OFT schedule")
+    print("PASS: fixed A1 and",len(expected),"episodes. Human review pending.")
 
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("out",type=Path)
     p.add_argument("--approved-spec-sha256",required=True)
+    p.add_argument("--capture-pair",type=Path,help="Read-only diagnostic: path of omit episode")
     args=p.parse_args()
-    audit(args.out.resolve(),args.approved_spec_sha256)
+    if args.capture_pair:
+        out=args.out.resolve()
+        check(sha(out/"approved-profile.json")==args.approved_spec_sha256,"profile SHA")
+        omit=args.capture_pair.resolve()
+        check(omit.is_relative_to(out) and omit.parent.name=="attempt","episode outside Smoke")
+        keep=omit.with_name(omit.name+"-keep")
+        family=omit.parent.parent.name.split("-")[0]
+        check(family in ("h8","h12","future"),"unknown evaluator")
+        for ep in (omit,keep):
+            video_free(ep)
+            gripper_check(ep,family=="future",12 if family=="h12" else 8)
+            subprocess.run([sys.executable,paths.HERE/"oft_child.py","audit",family,
+                            ep.parent.parent,"--p","50","--folder",ep],env=cpu_env(),check=True)
+        compare_capture(omit,keep,family=="future")
+        print("Capture pair PASS (diagnostic only)")
+    else:
+        audit(args.out.resolve(),args.approved_spec_sha256)

@@ -119,3 +119,35 @@ CUDA_VISIBLE_DEVICES='' "$SIM" priority_import.py "$W" "$FULL_PLAN" "$FULL_REVIE
 ```
 
 旧採用セルは全体planの旧採用ゲートを通し、新規測定セルは上記コマンドで再監査して登録する。評価コードに差分のある版は自動採用を停止し、その版との互換性証明が必要となる。部分Studyの承認だけで全体Studyを開始することはできない。
+
+## 861fc76の失敗runからPriority 1を先行する場合
+
+手順1で修正版の新規worktreeと出力先を用意する。旧runを読み取り専用の入力として使う。次のコマンドはCPUのみ。旧ディレクトリ名を変更していた場合は実際の配置に合わせる。
+
+```bash
+OLD="$BASE/h100-runs/priority-YJaBCiNJ"
+PISMOKE="$OLD/pi-smoke"
+FAILED="$OLD/oft-smoke"
+"$SIM" priority_plan.py audit-pi "$PISMOKE"
+"$SIM" oft_audit.py "$FAILED" --approved-spec-sha256 "$(sha256sum "$FAILED/approved-profile.json" | cut -d' ' -f1)" \
+  --capture-pair "$FAILED/h8-fifo-0-0/attempt/task0-trial0-p50-fifo_full"
+"$SIM" priority_plan.py refresh-oft "$FAILED/approved-profile.json" "$D/oft.json" --fifo-only
+```
+
+π0.5の再利用対象は指定の861fc76版のみ。旧receiptの全スクリプトSHA、Git差分、評価器・モデル・監査コード、実行資産、独立監査14件、再起動と追加capture、旧v4とのFIFO 8条件のbitwise比較を検査する。結果はreview時に再確認し、pi_compatibilityに記録する。旧OFTの比較は診断専用。指定SHAには可能なら実行時に控えた承認済みprofile SHAを用いる。失敗runの試行は登録対象外。
+
+refresh-oftは元profileの容量・時間上限を引き継ぐ。再割当と空き容量を確認し、新profileのSHAを承認後に次を実行する。A1 H8/H12とH8全12試行、追加capture 2試行を新規実行する。
+
+```bash
+: "${OFT_SMOKE_SHA:?新しいOFT profileの承認SHA}"
+"$SIM" smoke.py run "$D/oft.json" --only oft --approved-spec-sha256 "$OFT_SMOKE_SHA" --out "$OFTSMOKE"
+"$SIM" priority_plan.py review "$W" "$OFTSMOKE" "$PISMOKE" --reviewer "$USER"
+```
+
+手順4のplan生成以降は全コマンドで `--priority 1` を指定する。reviewはP1の旧候補160件だけを採用判定し、planには全2600件の共通IDを保持する。上限を超える承認・実行は拒否する。H12閉ループ・Futureまで進める場合は別の新規ディレクトリで `--fifo-only` を外して完全なOFT Smoke、review、plan、承認が必要。別の部分plan同士でのledger自動移行は未対応。全体Studyへの移行は手順7の独立監査を使用する。
+
+### 監査に使用する出力
+
+- H8とH12はtrace/inference_requests.csvの行数、request_id、capture_countを照合する。H12はepisodes.csvのissued_requestsも必須。H8の終了情報はsuccess、termination_reason、policy_actions、physics_elapsed_sec。H12のAction 9比較にはgenerated_index0、start_n、end_nを用いる。
+- Futureはepisode.jsonのissued・used_requests・applied・physical_s・virtual_sとevents.jsonlのmodel_request、receipt、install、action_begin、action_endを使用する。先読み済みで未適用の要求を区別する。同期H8との比較は実際にinstallした要求が対象。実RTTはreceipt.measured_rtt_s、予測元と対象の経過時間はsource_age_sとtarget_age_s、ずれはalignment_error_s。
+- 旧採用は元revisionのauditorに続いて現行の条件・gripper・要求監査を通す。新規Studyは同じ要求監査と各評価器の独立監査を通してから登録する。

@@ -37,12 +37,15 @@ class Priority(unittest.TestCase):
         from oft_preflight import UUID
         with TemporaryDirectory() as t:
             root=Path(t)
-            r=dict(code=code(),states=self.states,pins=self.pins,adopted={});output(root/"review.json",r)
-            p=dict(cells=self.rows,scope=[OFT,PI],gpu=UUID,code=r["code"],review_sha256=sha(root/"review.json"))
+            r=dict(code=code(),states=self.states,pins=self.pins,adopted={},max_priority=1);output(root/"review.json",r)
+            p=dict(cells=self.rows,priority=1,scope=[OFT,PI],gpu=UUID,code=r["code"],review_sha256=sha(root/"review.json"))
             output(root/"plan.json",p)
             with self.assertRaises(FileNotFoundError):load(root)
             output(root/"approval.json",dict(schema="priority-approval-v1",subject="fixture",plan_sha256="wrong"))
             with self.assertRaisesRegex(ValueError,"approval"):load(root)
+            (root/"plan.json").unlink()
+            output(root/"plan.json",dict(p,priority=2))
+            with self.assertRaisesRegex(ValueError,"priority exceeds"):load(root,False)
             (root/"plan.json").unlink()
             output(root/"plan.json",dict(p,scope=[PI,"cosmos_policy"]))
             with self.assertRaises(ValueError):load(root,False)
@@ -74,9 +77,10 @@ class Priority(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root=Path(tmp);(root/"ledger").mkdir()
             output(root/"review.json",dict(adopted={}))
-            output(root/"plan.json",dict(cells=self.rows,review_sha256=sha(root/"review.json"),code=code()))
+            output(root/"plan.json",dict(cells=self.rows,priority=1,review_sha256=sha(root/"review.json"),code=code()))
             summary,rows,_=summarize(root)
             self.assertEqual(summary["priority"][1]["remaining"],800)
+            self.assertEqual(set(summary["priority"]),{1})
             self.assertEqual(rows,[])
             self.assertTrue(all(c["success_rate"] is None for c in summary["conditions"]))
 

@@ -131,7 +131,7 @@ with socket.create_server(("127.0.0.1", 0)) as server:
                 ep=root/name
                 ep.mkdir()
                 video_free(ep)
-                (ep/"episode.json").write_text(json.dumps(dict(reason="success",issued=1,applied=1)))
+                (ep/"episode.json").write_text(json.dumps(dict(reason="success",issued=1,applied=1,used_requests=1,physical_s=.05,virtual_s=.05)))
                 (ep/"events.jsonl").write_text(json.dumps(dict(kind="action_end",n=1,state=state)))
             with self.assertRaisesRegex(ValueError,"trajectory"):compare_capture(root/"omit",root/"keep",True)
             (ep/"physics.mp4").touch()

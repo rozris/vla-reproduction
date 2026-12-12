@@ -129,22 +129,68 @@ def initial_states():
     return {f"{t}/{i}":state_hash(x) for t in range(10) for i,x in enumerate(suite.get_task_init_states(t)[:10])}
 
 
-def smoke_evidence(oft,pi):
-    from oft_audit import audit
+PI_SMOKE_REV = "861fc76b0cf822e27d1b7f4d30d24ac35fa0fce9"
+
+
+def pi_source(receipt, profile):
+    import hashlib
+    source = receipt["code"]
+    current = code()
+    rev = source["commit"]
+    check(profile["code_commit"] == rev and profile["approved_scope"] == PI and
+          receipt["status"] == "awaiting_review" and receipt["subject"] == PI and
+          receipt["fifo_smokes"] == 8, "pi05 Smoke provenance")
+    if rev == current["commit"]:
+        check(source == current, "pi05 script identity")
+        return
+    check(rev == PI_SMOKE_REV, "unreviewed pi05 Smoke revision")
+    def git(*args):
+        return subprocess.check_output(["git","-C",paths.ROOT,*args])
+    folder = "experiments/spatial10-stage1/"
+    scripts = git("ls-tree","-r","--name-only",rev,"--",folder).decode().splitlines()
+    hashes = {Path(f).name:hashlib.sha256(git("show",rev+":"+f)).hexdigest()
+              for f in scripts if Path(f).parent.as_posix()==folder.rstrip("/") and f.endswith(".py")}
+    check(source["scripts"] == hashes, "archived pi05 script manifest")
+    changed = set(git("diff","--no-renames","--name-only",rev,"--").decode().splitlines())
+    allowed = {"oft.py","oft_audit.py","priority_plan.py","test_oft_stage1.py",
+               "test_oft_schema.py","test_priority_study.py","smoke.py","PRIORITY_STUDY_JA.md","priority_report.py"}
+    check(changed <= {folder+f for f in allowed}, "pi05 evaluation, runtime or audit source changed")
+    # Only the two OFT display/count expressions may differ in the shared launcher.
+    launcher = git("show",rev+":"+folder+"smoke.py").decode()
+    launcher = launcher.replace("dict(episodes=72,", "dict(episodes=14 if s.get('fifo_only') else 72,")
+    launcher = launcher.replace("oft_extension=66,", "oft_extension=12 if s.get('fifo_only') else 66,")
+    check((paths.HERE/"smoke.py").read_text()==launcher,"shared Smoke launcher changed")
+    prior = git("show",rev+":"+folder+"priority_plan.py").decode()
+    current_text = Path(__file__).read_text()
+    check(prior.split("def smoke_evidence(")[0] == current_text.split("PI_SMOKE_REV =")[0],
+          "pi05 profile, runtime validation or conditions changed")
+    check(not git("status","--porcelain"),"dirty checkout")
+
+
+def audit_pi(pi):
     from runtime import equivalent,schedule
     from verify import verify_episode
-    s=read(oft/"approved-profile.json")
-    audit(oft,sha(oft/"approved-profile.json"))
     profile=read(pi/"approved-profile.json")
     receipt=read(pi/"pi05-review.json")
-    check(receipt["code"]==code() and receipt["subject"]==PI and receipt["fifo_smokes"]==8 and
-          profile["code_commit"]==code()["commit"] and profile["approved_scope"]==PI,"requires matching pi05 Smoke")
+    pi_source(receipt,profile)
+    check(not (pi/"invalid.json").exists() and profile["gpu0_uuid"]==UUID,"invalid pi05 run")
+    check(set(receipt["artifacts"])=={str(p) for p in (pi/PI).rglob("*") if p.is_file()},"pi05 inventory")
     artifacts(receipt["artifacts"])
     inspect(profile,True,{PI})
     validate_pi(profile["models"][PI])
     home=pi/PI
-    for label in [f"{ph}-{t}-{p}" for t,p,ph in schedule()]+["restart","extra-capture","alternate-prefix","new-attempt"]:
+    cases={f"{ph}-{t}-{p}":(t,p,ph) for t,p,ph in schedule()}
+    cases.update({name:(6,50,"fifo-smoke") for name in ("extra-capture","restart","new-attempt")})
+    cases["alternate-prefix"]=(0,25,"fifo-smoke")
+    instances={}
+    model=profile["models"][PI]
+    for label,(task,pct,phase) in cases.items():
         ep=home/label;cfg=read(ep/"configuration.json")
+        c=cfg["conditions"]
+        instances[label]=cfg["server_instance"]
+        check((c["task"],c["trial"],c["p"],c["K"],cfg["phase"])==
+              (task,0,pct,5 if phase=="official-sync" else 10,phase),"pi05 Smoke case")
+        check(all(cfg[k]==model[k] for k in ("contracts","runtime_env","runtime_assets")),"pi05 reviewed profile")
         check(cfg["model"]==PI and verify_episode(ep,cfg["conditions"],cfg["phase"])==read(ep/"audit.json"),"pi Smoke audit")
     v4=Path(profile["base"])/"h100-runs/stage1-pi05-v4-20261209-044337"
     v4receipt=read(v4/"pi05-review.json")
@@ -158,7 +204,19 @@ def smoke_evidence(oft,pi):
             check(hello["pi_denoising_steps"]==10 and set(hello["pi_parameter_dtypes"])=={"bfloat16"},"pi reviewed sampler")
     for label in ("restart","extra-capture","new-attempt"):equivalent(home/"fifo-smoke-6-50",home/label)
     check("InterruptedAttempt" in read(home/"interrupted/invalid.json")["reason"],"pi interruption")
-    return s,profile
+    check(instances["restart"]==instances["alternate-prefix"]==instances["new-attempt"]
+          and instances["restart"]!=instances["fifo-smoke-6-50"],"pi05 restart identity")
+    proof=dict(source=receipt["code"]["commit"],target=code()["commit"],audits=len(cases),
+               v4_bitwise_pairs=8,v4_review_sha256=sha(v4/"pi05-review.json"),review_sha256=sha(pi/"pi05-review.json"))
+    return profile,proof
+
+
+def smoke_evidence(oft,pi):
+    from oft_audit import audit
+    s=read(oft/"approved-profile.json")
+    audit(oft,sha(oft/"approved-profile.json"))
+    profile,proof=audit_pi(pi)
+    return s,profile,proof
 
 
 def review(a):
@@ -168,7 +226,8 @@ def review(a):
     from evidence import compare_trials
     root=a.work.resolve();root.mkdir()
     oft,pi=a.oft.resolve(),a.pi.resolve()
-    s,p=smoke_evidence(oft,pi)
+    s,p,proof=smoke_evidence(oft,pi)
+    ceiling=1 if s.get("fifo_only") else 4
     check(Path(s["sim_python"])==Path(p["sim_python"]) and s["base"]==p["base"],"shared simulator")
     base=Path(s["base"])
     checkpoint=base/"h100-state/spatial-checkpoint-01.json"
@@ -188,7 +247,7 @@ def review(a):
     adopted={};excluded={}
     trees={k:Path(s[name]) for k,name in (("ref","old_h8_tree"),("remaining","old_h8_tree"),("h12","old_h12_tree"),("future","old_future_tree"))}
     for row in rows:
-        if not row["source"]:continue
+        if row["priority"]>ceiling or not row["source"]:continue
         cid=row["cell_id"];item=by_coord[digest(row["coordinate"])]
         try:
             check(item["status"]=="candidate",item["status"])
@@ -207,15 +266,16 @@ def review(a):
             excluded[cid]=str(e)
     art=[oft/"oft-review.json",oft/"approved-profile.json",pi/"pi05-review.json",pi/"approved-profile.json",
          root/"inventory.json",base/"h100-runs/stage1-pi05-v4-20261209-044337/pi05-review.json",*[Path(path) for v in files.values() for path in v.values()]]
-    output(root/"review.json",dict(schema="priority-review-v1",reviewer=a.reviewer,code=code(),models=files,
+    output(root/"review.json",dict(schema="priority-review-v1",reviewer=a.reviewer,code=code(),models=files,pi_compatibility=proof,max_priority=ceiling,
         pins=pins,states=states,oft=str(oft),pi=str(pi),artifacts={str(x):sha(x) for x in art},adopted=adopted,excluded=excluded))
-    print("review",sha(root/"review.json"),"adopted",len(adopted),"new",2600-len(adopted))
+    print("review",sha(root/"review.json"),"adopted",len(adopted),"new",sum(x["priority"]<=ceiling for x in rows)-len(adopted))
 
 
 def plan(a):
     root=a.work.resolve();r=read(root/"review.json")
     check(sha(root/"review.json")==a.review_sha and r["code"]==code() and r["reviewer"].strip(),"review SHA/identity")
     artifacts(r["artifacts"])
+    check(a.priority<=r["max_priority"],"priority exceeds reviewed Smoke scope")
     deadline=datetime.fromisoformat(a.deadline)
     check(deadline.utcoffset() is not None and deadline.timestamp()>datetime.now().timestamp(),"future deadline with UTC offset required")
     check(a.max_seconds>a.margin>0 and a.bytes>0 and a.reserve>=0,"invalid resource envelope")
@@ -223,7 +283,7 @@ def plan(a):
     output(root/"plan.json",dict(schema="priority-plan-v1",code=code(),review_sha256=a.review_sha,scope=[OFT,PI],
           cells=rows,gpu=UUID,priority=a.priority,deadline=deadline.timestamp(),seconds=a.max_seconds,
           margin=a.margin,budget_bytes=a.bytes,reserve=a.reserve))
-    for i in range(1,5):
+    for i in range(1,a.priority+1):
         rs=[x for x in rows if x["priority"]==i]
         reused=sum(x["cell_id"] in r["adopted"] for x in rs)
         print(f"P{i}: {len(rs)} planned, {reused} adopted, {len(rs)-reused} new")
@@ -234,6 +294,7 @@ def load(root,approved=True):
     p=read(root/"plan.json");r=read(root/"review.json");pin=sha(root/"plan.json")
     check(p["scope"]==[OFT,PI] and p["gpu"]==UUID and p["code"]==r["code"]==code() and
           p["review_sha256"]==sha(root/"review.json") and p["cells"]==conditions(r["states"],r["pins"]),"plan/checkout mismatch")
+    check(1<=p["priority"]<=r["max_priority"]<=4,"priority exceeds reviewed Smoke scope")
     if approved:
         a=read(root/"approval.json")
         check(a["schema"]=="priority-approval-v1" and a["plan_sha256"]==pin and a["subject"].strip(),"plan approval")
@@ -242,6 +303,11 @@ def load(root,approved=True):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser();sub=parser.add_subparsers(dest="cmd",required=True)
+    q=sub.add_parser("audit-pi")
+    q.add_argument("pi",type=Path)
+    q=sub.add_parser("refresh-oft")
+    q.add_argument("old",type=Path);q.add_argument("out",type=Path)
+    q.add_argument("--fifo-only",action="store_true")
     q=sub.add_parser("pi-profile")
     for k in ("old","out"):q.add_argument(k,type=Path)
     q.add_argument("--asset",action="append",default=[],metavar="ROLE=FILE");q.add_argument("--env",type=Path)
@@ -254,7 +320,16 @@ if __name__=="__main__":
     q.add_argument("--priority",choices=range(1,5),type=int,default=4)
     q=sub.add_parser("approve");q.add_argument("work",type=Path);q.add_argument("--plan-sha",required=True);q.add_argument("--subject",required=True)
     a=parser.parse_args()
-    if a.cmd=="pi-profile":pi_profile(a.old,a.out,dict(x.split("=",1) for x in a.asset),a.env)
+    if a.cmd=="audit-pi":
+        print(json.dumps(audit_pi(a.pi.resolve())[1],indent=2))
+    elif a.cmd=="refresh-oft":
+        spec=read(a.old)
+        check(spec["code_commit"]==PI_SMOKE_REV and spec["approved_scope"]=="oft","unexpected source profile")
+        spec.update(code_commit=code()["commit"],fifo_only=a.fifo_only)
+        inspect(spec,True,{"oft"})
+        output(a.out,spec)
+        print("OFT profile",sha(a.out),"FIFO only",a.fifo_only)
+    elif a.cmd=="pi-profile":pi_profile(a.old,a.out,dict(x.split("=",1) for x in a.asset),a.env)
     elif a.cmd=="review":review(a)
     elif a.cmd=="plan":plan(a)
     else:

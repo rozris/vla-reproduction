@@ -19,6 +19,7 @@ def summarize(root):
     check(p["review_sha256"]==sha(root/"review.json"),"review mismatch")
     groups=defaultdict(list);progress=defaultdict(Counter);complete=[];raw={}
     for row in p["cells"]:
+        if row["priority"]>p.get("priority",4):continue
         cid=row["cell_id"];c=row["conditions"];priority=row["priority"];progress[priority]["planned"]+=1
         key=(c["model"],c["policy"],c["H"],c["K"],c["p"],c["delta_pct"])
         groups[key]
@@ -67,7 +68,8 @@ def summarize(root):
     now=time.time()
     remaining=sum(x["remaining_episode_s"] or 0 for x in stats)
     eta=None if any(x["remaining_episode_s"] is None for x in stats) else datetime.fromtimestamp(now+remaining,timezone.utc).isoformat()
-    return dict(priority=progress,legacy=len(r["adopted"]),new=len(complete)-len(r["adopted"]),
+    legacy=sum(v["legacy"] for v in progress.values())
+    return dict(priority=progress,legacy=legacy,new=len(complete)-legacy,
                 invalid_attempts=sum(e["event"]=="invalid" for e in events),last_started=active[-1] if active else None,
                 elapsed_s=now-read(root/"started.json")["time"] if (root/"started.json").exists() else 0,
                 recent_mean_wall_s=mean(e["wall_s"] for e in done[-10:]) if done else None,estimated_finish=eta,

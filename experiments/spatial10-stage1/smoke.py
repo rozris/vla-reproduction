@@ -136,7 +136,7 @@ def main():
     estimates=inspect(s,a.full or a.mode=="run",selected)
     print(estimates,flush=True)
     if selected=={"oft"}:
-        print(dict(episodes=72,a1_horizons=[8,12],storage=s.get("storage_estimate"),
+        print(dict(episodes=14 if s.get('fifo_only') else 72,a1_horizons=[8,12],storage=s.get("storage_estimate"),
                    estimated_episode_wall_s=s.get("estimated_episode_wall_s"),timeout_s=s["timeout_s"]),flush=True)
     if a.mode=="inspect":return
     out=a.out.resolve()
@@ -169,7 +169,7 @@ def main():
         pins={str(f):sha(f) for f in sorted(out.rglob("*")) if f.is_file()
               and f.relative_to(out).parts[0] not in model_dirs and f.name!="process.log"}
         output(out/"oft-review.json",dict(status="awaiting_review",subject="oft",code=code(),artifacts=pins))
-        output(out/"smoke-summary.json",dict(status="awaiting_review",fifo_smokes=8*len(estimates),oft_extension=66,
+        output(out/"smoke-summary.json",dict(status="awaiting_review",fifo_smokes=8*len(estimates),oft_extension=12 if s.get('fifo_only') else 66,
                                              used_bytes=disk_bytes(out),study_authorized=False))
     except BaseException as e:
         output(out/"invalid.json",dict(reason=repr(e)))

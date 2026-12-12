@@ -21,9 +21,23 @@ def rows(path):
     with path.open() as f:return list(csv.DictReader(f))
 
 
+def request_count(ep, horizon):
+    trace = ep / "trace"
+    terminal, = rows(trace / "episodes.csv")
+    requests = rows(trace / "inference_requests.csv")
+    count = len(requests)
+    check(count > 0 and [int(r["request_id"]) for r in requests] == list(range(1, count + 1)),
+          "request CSV order")
+    check(horizon in (8, 12), "unknown OFT horizon")
+    if horizon == 12 or "issued_requests" in terminal:
+        check(terminal.get("issued_requests") == str(count), "issued_requests differs from request CSV")
+    capture_counts(requests, int(terminal["policy_actions"]), read(ep/"configuration.json")["overlap_pct"])
+    return count
+
+
 def compare_capture(a,b,future):
     if future:
-        for name in ("reason","applied","issued"):
+        for name in ("reason","applied","issued","used_requests","physical_s","virtual_s"):
             check(read(a/"episode.json")[name]==read(b/"episode.json")[name],"future terminal")
         def trajectory(ep):
             events=[json.loads(x) for x in (ep/"events.jsonl").read_text().splitlines()]
@@ -35,9 +49,12 @@ def compare_capture(a,b,future):
             return [[r[k] for k in ("request_id","action_index","applied","state_before","state_after","success")]
                     for r in rows(ep/"trace/action_trace.csv")]
         check(trajectory(a)==trajectory(b),"capture trajectory")
+    horizon=read(a/"configuration.json")["policy_metadata"]["chunk_size"]
+    check(horizon==read(b/"configuration.json")["policy_metadata"]["chunk_size"],"capture horizon")
     if not future:
+        check(request_count(a,horizon)==request_count(b,horizon),"capture request count")
         ea,eb=(rows(ep/"trace/episodes.csv")[0] for ep in (a,b))
-        for key in ("success","termination_reason","policy_actions","issued_requests","physics_elapsed_sec"):
+        for key in ("success","termination_reason","policy_actions","physics_elapsed_sec"):
             check(ea[key]==eb[key],"capture terminal "+key)
     def payloads(ep):
         data={str(x.relative_to(ep)):x for x in ep.rglob("*.npz")}
@@ -57,8 +74,11 @@ def compare_capture(a,b,future):
             for field in x: identical(x[field],y[field],field)
         if k.startswith("model/"):
             ma,mb=(read(path.with_suffix(".json")) for path in (left[k],right[k]))
-            for key in ("request_id","task","signature","obs_hash","action_hidden_shape"):
-                check(ma.get(key)==mb.get(key),"effective capture metadata "+key)
+            fields = ["request_id","task","signature","obs_hash"]
+            if horizon == 12:
+                fields.append("action_hidden_shape")
+            for key in fields:
+                check(ma[key]==mb[key],"effective capture metadata "+key)
 
 
 def capture_counts(requests,n,p):
@@ -118,7 +138,7 @@ def gripper_check(ep,future,horizon):
     folder=ep.parent/"model/requests"
     session=folder/md["trace_session"]
     check(session.resolve().parent==folder.resolve(),"wire session path")
-    issued=read(ep/"episode.json")["issued"] if future else len(rows(ep/"trace/inference_requests.csv"))
+    issued=read(ep/"episode.json")["issued"] if future else request_count(ep,horizon)
     check({p.stem for p in session.glob("*.npz")}=={f"{i:05d}" for i in range(1,issued+3)},"wire session count")
     for i in range(1,issued+3):
         path=session/f"{i:05d}.npz"
@@ -147,7 +167,9 @@ def run(spec,out):
     child=paths.HERE/"oft_child.py"
     common=["--base",base,"--a1",a1]
     progress=[]
+    fifo_only=spec.get("fifo_only",False)
     for family,mode,p,d in groups():
+        if fifo_only and family=="future":continue
         root=out/f"{family}-{mode}-{p}-{d}";root.mkdir()
         subprocess.run([sim,child,"plan",family,root,*common,"--predictor",mode,"--p",str(p),"--delta",str(d)],check=True)
         plan=root/"plan.json"
@@ -159,6 +181,7 @@ def run(spec,out):
                                 "--gpu-authorized","--load-only","--corpus",a1/"corpus.json","--horizon",str(h)],
                                env=modelenv,cwd=paths.ROOT,check=True)
             output(out/"a1-bridge.json",compare(old,a1,Path(spec["old_h12_tree"]),Path(spec["old_a1_plan"]),plan))
+            if fifo_only:continue
         attempt=root/"attempt";attempt.mkdir()
         script={"h8":e/"simplified-time-control/model_trace.py","h12":ext/"serve.py",
                 "future":e/"short-p50-alignment/serve.py"}[family]
@@ -202,12 +225,12 @@ def run(spec,out):
                             sync=out/"h8-fifo-0-0"/"attempt"/f"task{task}-trial0-p0-fifo_full"
                             compare_trials(records(sync,False,"oft-h8"),records(ep,True,"oft-h8"))
                             output(ep/"oracle-sync.json",dict(status="PASS",sync=str(sync.relative_to(out)),oracle=ep.name))
-                        print("audited",len(progress),"/ 72",ep,flush=True)
+                        print("audited",len(progress),"/",14 if fifo_only else 72,ep,flush=True)
                     if family=="h12":output(attempt/f"prefix-{task}.json",prefix(attempt,task))
             finally:
                 stop_server(srv, timeout=30)
-    check(len(set(progress))==72 and corpus_files(old/"corpus.json")==source_pins,"Smoke evidence")
-    output(out/"oft-complete.json",dict(extension_cells=66,capture_pairs=6,a1_horizons=[8,12],episodes=progress))
+    check(len(set(progress))==(14 if fifo_only else 72) and corpus_files(old/"corpus.json")==source_pins,"Smoke evidence")
+    output(out/"oft-complete.json",dict(extension_cells=12 if fifo_only else 66,capture_pairs=2 if fifo_only else 6,a1_horizons=[8,12],episodes=progress))
 
 
 if __name__=="__main__":
