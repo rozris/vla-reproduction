@@ -45,6 +45,7 @@ def validate(root):
     p=read(root/"plan.json")
     check(p["code"]==code() and p["gpu"]==UUID and p["profile_sha"]==sha(root/"profile.json"),"plan provenance")
     profile=read(root/"profile.json")
+    check(profile["code_commit"]==p["code"]["commit"] and profile["gpu0_uuid"]==UUID,"profile revision")
     c=profile["models"][PI]
     check(c["alignment_k8"] and c["generation_horizon"]==(12 if p["part"]=="h12" else 10),"H/K")
     check(p["source_profile"]==sha(RUNS/"priority-YJaBCiNJ/pi-smoke/approved-profile.json"),"profile drift")
@@ -54,6 +55,11 @@ def validate(root):
         artifacts(read(proof))
         manifest=read(root.parent/"tuning/manifest.json")
         tune=c["runtime_assets"]["autotuning"]
+        flags=shlex.split(c["runtime_env"]["XLA_FLAGS"])
+        check([x for x in flags if x.startswith("--xla_gpu_load_autotune_results_from=")]==
+              ["--xla_gpu_load_autotune_results_from="+tune["path"]] and
+              any(x in ("--xla_gpu_require_complete_aot_autotune_results","--xla_gpu_require_complete_aot_autotune_results=true",
+                        "--xla_gpu_require_complete_aot_autotune_results=1") for x in flags),"H12 strict reuse")
         check(tune=={k:manifest[k] for k in tune} and sha(tune["path"])==tune["sha256"],"H12 autotuning mismatch")
     check(p["cells"]==selected(p["part"],p["states"],c["contract_sha256"]),"canonical plan")
     return p,profile
@@ -341,7 +347,7 @@ def status(base):
         root=base/part
         n=len(list((root/"ledger").glob("*.json")))
         file=root/"progress.jsonl"
-        log=[json.loads(s) for s in file.open() if s.endswith("\n")] if file.exists() else []
+        log=[json.loads(s) for s in file.read_text().splitlines(keepends=True) if s.endswith("\n")] if file.exists() else []
         recent=[e["wall_s"] for e in log if e["event"]=="complete" and e["phase"]=="study"][-10:]
         avg=sum(recent)/len(recent) if recent else None
         current=next((e for e in reversed(log) if e["event"]=="begin"),{})
@@ -354,6 +360,12 @@ def status(base):
               invalid=sum(e["event"]=="invalid" for e in log),recent_s=avg,
               extrapolated_s=avg*(total-n) if avg else None,finished=(root/"finished.json").exists())))
     print("storage bytes",disk_bytes(base))
+    for src in [RUNS/"time-alignment-QGjp5pUM/study",*RUNS.glob("time-alignment-future-*/study")]:
+        if (src/"review.json").exists():
+            review=read(src/"review.json")
+            n_import=sum("measurement_source" in v for v in review["adopted"].values())
+            print("OFT snapshot",src,"imported",n_import,"legacy",len(review["adopted"])-n_import,
+                  "new",len(list((src/"ledger").glob("*.json"))))
 
 
 def run(base,a):
@@ -392,8 +404,17 @@ def run(base,a):
                 blocked.append(part)
                 print("H12 blocked. See tuning/probe logs.",flush=True)
                 continue
-        if part=="future":check(len(restore(base/"h10"))==400,"H10 required")
+        if part=="future":
+            check(len(restore(base/"h10"))==400,"H10 required")
+            check((base/"h10/finished.json").exists(),"finish H10 before Future")
         if not root.exists():prepare(root,part)
+        elif not (root/"plan.json").exists():
+            check(not (root/"approval.json").exists() and not (root/"ledger").exists(),"missing plan")
+            root.rename(base/("incomplete-"+uuid.uuid4().hex))
+            prepare(root,part)
+        elif not (root/"ledger").exists():
+            check(not (root/"approval.json").exists(),"missing approved ledger")
+            (root/"ledger").mkdir()
         p,profile=validate(root)
         check(p["part"]==part and Path(profile["sim_python"]).absolute()==Path(sys.executable).absolute(),"part/simulator")
         check(initial_states()==p["states"],"initial state changed")

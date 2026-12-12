@@ -98,6 +98,8 @@ def supervise(cmd,env,uuid,root,reserved,timeout,budget):
                 check(time.monotonic()-started<timeout,"Smoke timed out")
                 if time.monotonic()-last_size_check>=30:
                     used=disk_bytes(root)
+                    if "MEASUREMENT_PHASE" in env:
+                        print("GPU0 utilization %, used MiB:",query("--query-gpu=utilization.gpu,memory.used"),flush=True)
                     print(f"{env.get('MEASUREMENT_PHASE','Smoke')} running: {time.monotonic()-started:.0f}s, {used}/{budget} bytes; {log.name}",flush=True)
                     check(used<budget,"approved run storage budget reached")
                     last_size_check=time.monotonic()

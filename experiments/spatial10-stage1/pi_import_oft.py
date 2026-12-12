@@ -46,7 +46,7 @@ def import_sources(tree,runs,dest):
                 if str(exc)!="unknown ledger cell" or retry==2:raise
         if stage==1:check(len(done)==700,"Stage 1 incomplete")
         log=root/"progress.jsonl"
-        events=[json.loads(s) for s in log.open() if s.endswith("\n")] if log.exists() else []
+        events=[json.loads(s) for s in log.read_text().splitlines(keepends=True) if s.endswith("\n")] if log.exists() else []
         complete=[e for e in events if e["event"]=="complete" and e["cell"] in done]
         if complete:
             start=min(e["time"] for e in events if e["event"]=="begin")

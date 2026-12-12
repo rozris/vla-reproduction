@@ -173,7 +173,7 @@ def report(base):
         done=restore(root,deep=True)
         p=read(root/"plan.json")
         log=root/"progress.jsonl"
-        times={e["cell"]:e["audit_s"] for s in log.open() if s.endswith("\n")
+        times={e["cell"]:e["audit_s"] for s in log.read_text().splitlines(keepends=True) if s.endswith("\n")
                for e in [json.loads(s)] if e["event"]=="complete" and e["phase"]=="study"}
         pin=sha(root/"plan.json")
         revision=code()["commit"]
