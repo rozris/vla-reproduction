@@ -54,6 +54,8 @@ def inspect_oft(ep,row,smoke,legacy=False):
 
 
 def metrics(ep,c):
+    if family(c)=="future" and c["model"]=="pi05":
+        return metrics(ep/"future",dict(c,model="openvla_oft"))
     if c["model"]=="pi05" or family(c)=="future":
         events=[json.loads(x) for x in (ep/"events.jsonl").read_text().splitlines()]
         actions=[r for r in events if r["kind"]=="action_begin"]

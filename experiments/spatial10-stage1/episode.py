@@ -43,7 +43,7 @@ class InterruptedAttempt(RuntimeError):
     pass
 
 
-def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,trial=0):
+def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,trial=0,policy="fifo",delta_pct=0):
     from physics import Physics,stabilize,digest as state_hash
     from beyond_eval.environment import create_libero_env
     from libero.libero import benchmark
@@ -51,19 +51,27 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
     k=5 if phase=="official-sync" and model=="pi05" else h
     if model=="pi05" and config.get("alignment_k8") and phase!="official-sync":
         k=8
+        h=config.get("generation_horizon",10)
+        if h not in (10,12):raise ValueError("pi05 horizon")
     suite=benchmark.get_benchmark_dict()["libero_spatial"]()
     item=suite.get_task(task);initial=suite.get_task_init_states(task)[trial]
-    cond=dict(**CLOCK,model=model,policy="fifo",H=h,K=k,p=p,L=(k*p+99)//100,delta_pct=0,task=task,trial=trial)
+    cond=dict(**CLOCK,model=model,policy=policy,H=h,K=k,p=p,L=(k*p+99)//100,delta_pct=delta_pct,task=task,trial=trial)
     pins=config["contracts"]
     cond.update(initial=state_hash(initial),normalization=sha(Path(pins["normalization"])))
     cond["sampling"]=sampling(cond,cond["initial"],sha(Path(pins["checkpoint"])),sha(Path(pins["sampling"])))
     root.mkdir()
     env=None
+    shadow=None
     try:
         random.seed(7);np.random.seed(7)
         env,language=create_libero_env(item,resolution=256)
         obs=stabilize(env,initial)
-        world=Physics(env)
+        future=policy in ("oracle","gain_mismatch")
+        if future:
+            from pi_alignment import worlds
+            world,shadow=worlds(env,item,initial)
+        else:
+            world=Physics(env)
         cfg=dict(conditions=cond,cell_id=digest(cond),attempt_id=uuid.uuid4().hex,server_instance=instance,
                  runtime_assets=config.get("runtime_assets",{}), runtime_env=config.get("runtime_env",{}),
                  phase=phase,model=model,H=h,language=language,start_state=world.telemetry(),contracts=pins)
@@ -86,12 +94,23 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
                    sequence=seq,ordinal=seq if seq<=2 else seq-2,role="warmup" if seq<=2 else "policy",receiver_sha256=pin,
                    gripper=gripper_diagnostics(chunk)))
             if interrupt and seq==3:raise InterruptedAttempt("diagnostic interruption after first policy response")
-            return chunk[:k]
+            if future:return chunk
+            start=4 if policy=="align12" and seq>3 else 0
+            return chunk[start:start+k]
         for i in range(2):predict(obs,i)
+        if future:
+            from pi_alignment import forecast
+            result=forecast(root,world,shadow,predict,cond)
+            rpc(ch,command="verify")
+            return result
         with (root/"events.jsonl").open("x") as log:
             def record(kind,row):
                 row={k:(v.tolist() if isinstance(v,np.ndarray) else v) for k,v in row.items()
                      if k not in ("observation","canonical")}
+                if kind=="action_begin" and policy=="align12":
+                    offset=4 if row["rid"]>1 else 0
+                    row["generated_index"]=row["index"]+offset
+                    row["error_ms"]-=offset*50
                 print(json.dumps(dict(kind=kind,**row),allow_nan=False),file=log,flush=True)
             if k==5:
                 # Dedicated official-client diagnostic executes the first five of ten.
@@ -105,4 +124,5 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
         output(root/"invalid.json",dict(reason=repr(e)))
         raise
     finally:
+        if shadow is not None:shadow.env.close()
         if env is not None:env.close()

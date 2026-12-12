@@ -78,7 +78,17 @@ def verify_episode(ep,conditions,phase):
     require(cfg["conditions"]==conditions and cfg["cell_id"]==digest(conditions),"cell configuration")
     require(all(conditions[k]==v for k,v in CLOCK.items()),"clock")
     require(cfg["model"]==conditions["model"] and cfg["H"]==conditions["H"],"model identity")
-    require(conditions["policy"]=="fifo","unsupported completion auditor")
+    policy=conditions["policy"]
+    h,k,p=conditions["H"],conditions["K"],conditions["p"]
+    alignment=cfg["model"]=="pi05" and k==8
+    if alignment:
+        require(h in (10,12) and p in (0,10,25,50) and conditions["L"]==(8*p+99)//100,"alignment contract")
+        require((policy=="fifo" and (h==10 or p in (0,50))) or
+                (policy=="align12" and h==12 and p==50) or
+                (policy in ("oracle","gain_mismatch") and h==10 and p>0),"alignment policy")
+        require(conditions["delta_pct"] in ((-25,-10,10,25) if policy=="gain_mismatch" else (0,)),"gain")
+    else:
+        require(policy=="fifo","unsupported completion auditor")
     group=conditions["sampling"]["group"]
     require(conditions["sampling"]==sampling(conditions,conditions["initial"],group["immutable_checkpoint_contract_sha256"],
                                                group["sampling_config_sha256"]),"sampling group")
@@ -88,7 +98,7 @@ def verify_episode(ep,conditions,phase):
     require(all(hello[k]==cfg[k] for k in ("phase","cell_id","attempt_id","model","initial_rng")) and
             hello["instance"]==cfg["server_instance"] and hello["group"]==conditions["sampling"]["group_sha256"]
             and hello["seed"]==conditions["sampling"]["seed"] and hello["upstream"]==spec.revision
-            and hello["denoising_steps"]==spec.denoising_steps and hello["horizon"]==conditions["H"]==spec.chunk_size,
+            and hello["denoising_steps"]==spec.denoising_steps and hello["horizon"]==h and (alignment or h==spec.chunk_size),
             "runtime handshake")
     require(hello["contracts"]=={k:sha(Path(path)) for k,path in cfg["contracts"].items()},"runtime contracts")
     for key, filename in [("immutable_checkpoint_contract_sha256","checkpoint"),("sampling_config_sha256","sampling")]:
@@ -108,6 +118,9 @@ def verify_episode(ep,conditions,phase):
             require(hello.get("pi_v4")==dict(jax_enable_compilation_cache=False,ptxas=str(local.pi_v4_paths(cfg)))
                     and hello["pi_v4"]["jax_enable_compilation_cache"] is False,"effective pi05 v4 runtime")
         if cfg["model"] in ("pi05","cosmos_policy","gr00t_n16"):local.validate(cfg)
+    if policy in ("oracle","gain_mismatch"):
+        from pi_alignment import verify_future
+        return verify_future(ep,cfg,request)
     result=read(ep/"terminal.json")
     import json
     events=[json.loads(line) for line in (ep/"events.jsonl").read_text().splitlines()]
@@ -159,8 +172,10 @@ def verify_episode(ep,conditions,phase):
     for i,(a,b) in enumerate(zip(begins,ends,strict=True)):
         rid,idx=divmod(i,k)
         require((a["n"],a["rid"],a["index"],b["n"],b["ticks"])==(i,rid+1,idx,i+1,25),"action boundary")
-        require(a["source_age_ms"]==(i-captures[rid])*50 and a["error_ms"]==(i-captures[rid]-idx)*50,"observation age")
-        identical(a["action"],chunks[rid][idx],"applied action")
+        generated=idx+(4 if policy=="align12" and rid else 0)
+        if policy=="align12":require(a["generated_index"]==generated,"ALIGN12 generated row")
+        require(a["source_age_ms"]==(i-captures[rid])*50 and a["error_ms"]==(i-captures[rid]-generated)*50,"observation age")
+        identical(a["action"],chunks[rid][generated],"applied action")
         require(a["state"]==prev and b["success"]==(i+1==n and result["success"]),"state/terminal")
         prev=b["state"]
     require(events[-1]==dict(kind="terminal",**result),"terminal evidence")

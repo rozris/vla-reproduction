@@ -44,7 +44,19 @@ def run(config, fd, *, local_t5=None):
         require(torch.cuda.device_count()==1 and torch.cuda.is_bf16_supported(),"GPU0 BF16 required")
         a=torch.ones((2,2),device="cuda:0",dtype=torch.bfloat16)
         require((a@a).tolist()==[[2.,2.],[2.,2.]],"BF16 kernel")
-    backend=create_backend(args)
+    horizon=spec.chunk_size
+    if model=="pi05" and config.get("generation_horizon")==12:
+        from dataclasses import replace
+        from openpi.training import config as training
+        from openpi.policies import policy_config
+        official=training.get_config("pi05_libero")
+        require(official.model.action_horizon==10,"unexpected training horizon")
+        extended=replace(official,model=replace(official.model,action_horizon=12))
+        backend=SimpleNamespace(policy=policy_config.create_trained_policy(
+            extended,args.checkpoint,sample_kwargs={"num_steps":10}))
+        horizon=12
+    else:
+        backend=create_backend(args)
     pi_runtime={}
     if model=="pi05" and config.get("priority_pi"):
         import jax
@@ -85,13 +97,13 @@ def run(config, fd, *, local_t5=None):
                 cfg=msg["config"];contract=cfg["conditions"]["sampling"]
                 state=setup(model,contract["seed"],getattr(backend,"policy",None))
                 ctx={k:cfg[k] for k in ("cell_id","attempt_id")}
-                recorder=Recorder(ep/"model",model,spec.chunk_size,
+                recorder=Recorder(ep/"model",model,horizon,
                                   dict(ctx,server_instance=instance,group=contract["group_sha256"]),state)
                 output(ep/"handshake.json",dict(**ctx,phase=cfg["phase"],model=model,instance=instance,
                        runtime_assets_digest=digest(config.get("runtime_assets",{})),
                        runtime_env={k:os.environ.get(k) for k in local.environment(config)},
                        initial_rng=state(),contracts=config["contract_sha256"],group=contract["group_sha256"],
-                       seed=contract["seed"],horizon=spec.chunk_size,denoising_steps=spec.denoising_steps,
+                       seed=contract["seed"],horizon=horizon,denoising_steps=spec.denoising_steps,
                        upstream=config["upstream_sha"],**pi_runtime))
                 send(ch,dict(initial_rng=state()))
             elif msg["command"]=="verify":
@@ -118,7 +130,7 @@ def run(config, fd, *, local_t5=None):
                 if seq==1 and official:
                     with np.load(ep/"model/00001.npz",allow_pickle=False) as payload:
                         for key,value in direct.items(): identical(value,payload["native/"+key],key)
-                    identical(canonical(model,direct,spec.chunk_size),pred,"official fixed observation")
+                    identical(canonical(model,direct,horizon),pred,"official fixed observation")
                     output(ep/"fixed-comparison.json",dict(status="PASS",keys=sorted(direct)))
                 if model=="gr00t_n16":
                     if seq==1 and official:require(direct_inputs==digest(groot_trace["inputs"]),"effective inputs")

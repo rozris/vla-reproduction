@@ -23,7 +23,7 @@ def check(ok, msg):
         raise ValueError(msg)
 
 
-def audit(root):
+def audit(root, *, pi_receiver=None):
     root = Path(root)
     pins = json.loads((root / "checksums.json").read_text())
     check(set(pins) == {f.stem for f in root.glob("*.npz")}, "missing or extra evidence")
@@ -105,7 +105,7 @@ def audit(root):
         )
     check(mode in ("fifo", "oracle", "gain_mismatch"), "unknown predictor")
     check([e["rid"] for e in installs] == list(range(1, len(installs) + 1)), "install identity")
-    if not c.get("fixture"):
+    if pi_receiver is None and not c.get("fixture"):
         from audit import model_record
 
         check(len(c["warmups"]) == 2, "warmup count")
@@ -141,7 +141,9 @@ def audit(root):
         chunks[i] = chunk["canonical"]
         if predicted:
             check(same(observation, read_arrays(root, origin)), "substituted input")
-        if t["wire"] != "scripted":
+        if pi_receiver is not None:
+            pi_receiver(i,t["wire"],observation,chunk)
+        elif t["wire"] != "scripted":
             path = (root / "trace" / t["wire"]).resolve()
             md = c["policy_metadata"]
             from audit import model_record

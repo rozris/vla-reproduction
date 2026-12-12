@@ -1,0 +1,389 @@
+"""Approved, sequential K8 measurement. The H10, H12 and Future ledgers are disjoint."""
+import argparse
+from collections import Counter
+import fcntl
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+import paths
+from alignment_design import PI,stage_rows
+from batch import check,code,output,artifacts
+from inventory import read,sha
+from oft_preflight import UUID
+from priority_plan import initial_states,validate_pi
+from priority_runner import signature,verify_pins,lease_watch,launchable
+from priority_evidence import metrics
+from smoke import inspect,supervise,disk_bytes
+from verify import verify_episode
+
+BASE=Path.home()/"vla-reproduction"
+RUNS=BASE/"h100-runs"
+HERE=Path(__file__).resolve()
+COUNTS={"h10":400,"h12":300,"future":1500}
+
+
+def selected(part,states,pins):
+    rows=stage_rows(4 if part=="future" else 2,states,{PI:pins})
+    rows=[r for r in rows if r["conditions"]["H"]==(12 if part=="h12" else 10)]
+    for row in rows:
+        c=row["conditions"]
+        if c["policy"]=="align12":
+            from design import digest
+            row["requires"]=[digest(dict(c,policy="fifo"))]
+    check(len(rows)==COUNTS[part],"stage size")
+    return rows
+
+
+def validate(root):
+    p=read(root/"plan.json")
+    check(p["code"]==code() and p["gpu"]==UUID and p["profile_sha"]==sha(root/"profile.json"),"plan provenance")
+    profile=read(root/"profile.json")
+    c=profile["models"][PI]
+    check(c["alignment_k8"] and c["generation_horizon"]==(12 if p["part"]=="h12" else 10),"H/K")
+    check(p["cells"]==selected(p["part"],p["states"],c["contract_sha256"]),"canonical plan")
+    return p,profile
+
+
+def approved(root):
+    p,profile=validate(root)
+    check(read(root/"approval.json")==dict(plan=sha(root/"plan.json"),decision="yes"),"plan approval")
+    return p,profile
+
+
+def journal(root,event,**fields):
+    with (root/"progress.jsonl").open("a") as stream:
+        print(json.dumps(dict(time=time.time(),event=event,**fields)),file=stream,flush=True)
+
+
+def approval(path,values):
+    if path.exists():
+        check(read(path)==values,"approval differs")
+        return
+    print(json.dumps(values,indent=2),flush=True)
+    check(input("Approve this exact scope? yes/no ").strip()=="yes","approval declined")
+    output(path,values)
+
+
+def prepare(root,part):
+    source=RUNS/"priority-YJaBCiNJ/pi-smoke"
+    profile=read(source/"approved-profile.json")
+    inspect(profile,True,{PI})
+    c=profile["models"][PI]
+    validate_pi(c)
+    check(profile["gpu0_uuid"]==UUID and c["priority_pi"],"pi profile")
+    c.update(alignment_k8=True,generation_horizon=12 if part=="h12" else 10)
+    if part=="h12":
+        manifest=read(root.parent/"tuning/manifest.json")
+        check(sha(manifest["path"])==manifest["sha256"] and
+              not Path(manifest["path"]).samefile(c["runtime_assets"]["autotuning"]["path"]),"H12 tune")
+        flags=shlex.split(c["runtime_env"]["XLA_FLAGS"])
+        old=c["runtime_assets"]["autotuning"]["path"]
+        flags[flags.index("--xla_gpu_load_autotune_results_from="+old)]="--xla_gpu_load_autotune_results_from="+manifest["path"]
+        c["runtime_env"]["XLA_FLAGS"]=shlex.join(flags)
+        c["runtime_assets"]["autotuning"]={k:manifest[k] for k in ("path","bytes","sha256")}
+    states=initial_states()
+    rows=selected(part,states,c["contract_sha256"])
+    root.mkdir()
+    output(root/"profile.json",profile)
+    output(root/"plan.json",dict(code=code(),gpu=UUID,part=part,states=states,cells=rows,
+           profile_sha=sha(root/"profile.json"),source_profile=sha(source/"approved-profile.json")))
+    (root/"ledger").mkdir()
+
+
+def inspect_episode(ep,row,c,done,phase):
+    from pi_alignment import compare
+    cond=row["conditions"]
+    cfg=read(ep/"configuration.json")
+    check(all(cfg[k]==c[k] for k in ("contracts","runtime_env","runtime_assets")),"profile binding")
+    hello=read(ep/"handshake.json")
+    check(hello["pi_denoising_steps"]==10 and set(hello["pi_parameter_dtypes"])=={"bfloat16"},"sampler")
+    result=verify_episode(ep,cond,phase)
+    check(result==read(ep/"audit.json"),"independent audit")
+    if cond["policy"] in ("oracle","align12"):
+        compare(ep,Path(done[row["requires"][0]]["episode"]),cond["policy"]=="oracle")
+    return {**result["artifacts"],str(ep/"audit.json"):sha(ep/"audit.json")}
+
+
+def restore(root,deep=False):
+    p,profile=approved(root)
+    done={}
+    pin=sha(root/"plan.json")
+    if p["part"]=="future":
+        done=restore(root.parent/"h10",deep)
+        check(len(done)==400,"H10 controls incomplete")
+    for row in p["cells"]:
+        cid=row["cell_id"]
+        path=root/"ledger"/(cid+".json")
+        if not path.exists():continue
+        entry=read(path)
+        proof=read(entry["receipt"])
+        check(entry["sha256"]==sha(entry["receipt"]) and proof["plan"]==pin and
+              proof["cell"]==cid and proof["episode"]==entry["episode"] and proof["metrics"]==entry["metrics"] and
+              proof["dependencies"]=={d:done[d]["sha256"] for d in row["requires"]},"receipt binding")
+        if deep:
+            ep=Path(entry["episode"])
+            check(inspect_episode(ep,row,profile["models"][PI],done,"study")==proof["pins"],"evidence mismatch")
+            measured=metrics(ep,row["conditions"])
+            check(all(entry["metrics"][k]==v for k,v in measured.items() if v is not None),"metrics mismatch")
+        else:
+            verify_pins(proof["pins"],proof["signatures"])
+        done[cid]=entry
+    check(len(list((root/"ledger").glob("*.json")))==len(done)-(400 if p["part"]=="future" else 0),"unknown ledger row")
+    return done
+
+
+def worker(root,end):
+    from runtime import server
+    from episode import episode
+    from runtime import equivalent
+    check(os.environ.get("SPATIAL10_SUPERVISED")==str(os.getpgrp()) and os.environ["CUDA_VISIBLE_DEVICES"]=="0","GPU supervisor")
+    lease_watch(end+10)
+    p,profile=approved(root)
+    c=profile["models"][PI]
+    done=restore(root)
+    part=p["part"]
+    pin=sha(root/"plan.json")
+    session=root/uuid.uuid4().hex
+    session.mkdir()
+    config=session/"model.json"
+    output(config,c)
+    gate=root/"smoke.json"
+    smoke=not gate.exists()
+    if smoke:
+        rows=[r for r in p["cells"] if r["coordinate"]["task"] in (0,6) and r["coordinate"]["trial"]==0]
+        if part=="future":
+            rows=[r for r in rows if r["conditions"]["policy"]=="oracle" or r["conditions"]["p"]==50]
+        smoke_done=dict(done)
+    else:
+        check(read(gate)["plan"]==pin,"Smoke plan")
+        check(read(root/"study.json")==study_scope(root),"study approval")
+        artifacts(read(gate)["artifacts"])
+        rows=[r for r in p["cells"] if r["cell_id"] not in done]
+    if not rows:return
+    phase="alignment-smoke" if smoke else "study"
+    prior=smoke_done if smoke else done
+    durations=[]
+    files={}
+    start=time.time()
+    with server(config,session) as (ch,instance):
+        journal(root,"loaded",phase=phase,seconds=time.time()-start)
+        for row in rows:
+            if (root.parent/"STOP").exists() or not launchable(time.time(),end,90,durations):return
+            cid=row["cell_id"]
+            cond=row["conditions"]
+            deps={d:prior[d]["sha256"] for d in row["requires"]}
+            ep=session/cid
+            started=time.time()
+            journal(root,"begin",phase=phase,cell=cid,coordinate=row["coordinate"])
+            try:
+                episode(ep,ch,instance,c,cond["task"],cond["p"],phase,trial=cond["trial"],
+                        policy=cond["policy"],delta_pct=cond["delta_pct"])
+                elapsed=time.time()-started
+                audit_start=time.time()
+                pins=inspect_episode(ep,row,c,prior,phase)
+                audit_s=time.time()-audit_start
+                m=metrics(ep,cond)
+                m["worker_elapsed_s"]=elapsed
+                proof=session/(cid+".json")
+                output(proof,dict(plan=pin,cell=cid,episode=str(ep),dependencies=deps,pins=pins,
+                                  signatures={f:signature(f) for f in pins},metrics=m))
+                entry=dict(episode=str(ep),receipt=str(proof),sha256=sha(proof),metrics=m)
+                if smoke:files.update(pins)
+                else:output(root/"ledger"/(cid+".json"),entry)
+                prior[cid]=entry
+                durations.append(time.time()-started)
+                journal(root,"complete",phase=phase,cell=cid,wall_s=durations[-1],audit_s=audit_s)
+            except BaseException as exc:
+                journal(root,"invalid",phase=phase,cell=cid,reason=repr(exc))
+                raise
+    if smoke:
+        target=rows[0]
+        cond=target["conditions"]
+        restart=session/"restart"
+        with server(config,session) as (ch,other):
+            check(instance!=other,"worker reuse")
+            episode(restart,ch,other,c,cond["task"],cond["p"],phase,trial=cond["trial"],policy=cond["policy"])
+            files.update(inspect_episode(restart,target,c,prior,phase))
+            if part!="future":
+                equivalent(session/target["cell_id"],restart)
+            else:
+                # Both trajectories and model payloads were compared to the same SYNC reference.
+                check(prior[target["cell_id"]]["episode"]==str(session/target["cell_id"]),"restart reference")
+        output(gate,dict(plan=pin,artifacts=files,cases=len(rows),restart=True))
+    else:
+        output(root/"finished.json",dict(time=time.time(),plan=pin))
+
+
+def study_scope(root):
+    return dict(plan=sha(root/"plan.json"),smoke=sha(root/"smoke.json"),decision="yes")
+
+
+def media(base):
+    if not shutil.which("ffmpeg"):
+        try:
+            import imageio_ffmpeg
+        except ImportError as exc:
+            raise RuntimeError("ffmpeg unavailable; no data verdict") from exc
+        target=Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve(strict=True)
+        folder=base/"bin"
+        folder.mkdir(exist_ok=True)
+        link=folder/"ffmpeg"
+        if not link.exists():link.symlink_to(target)
+        check(link.samefile(target),"ffmpeg symlink")
+        os.environ["PATH"]=str(folder)+os.pathsep+os.environ["PATH"]
+    subprocess.run(["ffmpeg","-version"],stdout=subprocess.DEVNULL,check=True)
+
+
+def probe(base,end,a):
+    source=RUNS/"priority-YJaBCiNJ/pi-smoke"
+    ep=source/"pi05/fifo-smoke-0-0"
+    if (base/"probe-proof.json").exists():
+        artifacts(read(base/"probe-proof.json"))
+        return
+    for stage in ("tuning","probe"):
+        target=base/stage
+        final=target/("manifest.json" if stage=="tuning" else "result.json")
+        if final.exists():
+            check(read(final)["spec"]==sha(base/(stage+".json")),"probe provenance")
+            continue
+        check(not target.exists(),"incomplete probe; preserve directory and use a new technical attempt")
+        files=dict(profile=source/"approved-profile.json",wire=ep/"sent-00001.npz",configuration=ep/"configuration.json")
+        if stage=="probe":
+            m=read(base/"tuning/manifest.json")
+            files["h12_autotune"]=Path(m["path"])
+            check(sha(files["h12_autotune"])==m["sha256"],"tune drift")
+        spec=base/(stage+".json")
+        options=dict(gpu_uuid=UUID,seconds=int(end-time.time())-60,reserve_bytes=a.reserve,
+                     budget_bytes=a.bytes-disk_bytes(base),code=code()["commit"])
+        for k,v in files.items():
+            options[k]=str(v)
+            options[k+"_sha256"]=sha(v)
+        if not spec.exists():output(spec,options)
+        check(options["seconds"]>90 and options["budget_bytes"]>0,"lease exhausted")
+        approval(base/(stage+"-approval.json"),dict(stage=stage,spec=sha(spec),scope=read(spec),decision="yes"))
+        check(read(spec)["seconds"]<=end-time.time() and read(spec)["budget_bytes"]<=a.bytes,"probe lease")
+        subprocess.run([sys.executable,HERE.with_name("pi_horizon_probe.py"),spec,target,
+                        "--approved-sha",sha(spec),*(["--tune"] if stage=="tuning" else [])],check=True)
+    print(read(base/"probe/result.json"))
+    output(base/"probe-proof.json",{str(f):sha(f) for d in ("tuning","probe")
+          for f in [base/(d+".json"),base/(d+"-approval.json"),*(base/d).glob("*")] if f.is_file()})
+
+
+def status(base):
+    for part,total in COUNTS.items():
+        root=base/part
+        n=len(list((root/"ledger").glob("*.json")))
+        file=root/"progress.jsonl"
+        log=[json.loads(s) for s in file.open() if s.endswith("\n")] if file.exists() else []
+        recent=[e["wall_s"] for e in log if e["event"]=="complete" and e["phase"]=="study"][-10:]
+        avg=sum(recent)/len(recent) if recent else None
+        current=next((e for e in reversed(log) if e["event"]=="begin"),{})
+        counts=Counter()
+        for e in log:
+            if e["event"]=="begin":key=tuple(v for k,v in sorted(e["coordinate"].items()) if k not in ("task","trial"))
+            if e["event"]=="complete" and e["phase"]=="study":counts[key]+=1
+        print(json.dumps(dict(part=part,planned=total,complete=n,remaining=total-n,
+              last_start=current,condition_complete=counts[key] if current else 0,
+              invalid=sum(e["event"]=="invalid" for e in log),recent_s=avg,
+              extrapolated_s=avg*(total-n) if avg else None,finished=(root/"finished.json").exists())))
+    print("storage bytes",disk_bytes(base))
+
+
+def run(base,a):
+    parts=a.parts.split(",")
+    check(parts==[k for k in COUNTS if k in parts] and parts,"unordered/unknown stages")
+    check(a.seconds>180 and a.bytes>0 and a.reserve>=0,"resource limits")
+    check(not subprocess.check_output(["git","-C",paths.ROOT,"status","--porcelain"]),"dirty checkout")
+    media(base)
+    used=disk_bytes(base)
+    check(used<a.bytes and shutil.disk_usage(base).free>=a.reserve+a.bytes-used,"capacity")
+    leases=sorted(base.glob("lease-*.json"))
+    lease=base/f"lease-{len(leases):06}.json"
+    approval(lease,dict(parts=parts,counts=COUNTS,commit=code()["commit"],gpu0=UUID,
+             seconds=a.seconds,total_bytes=a.bytes,reserve=a.reserve,prior=sha(leases[-1]) if leases else None))
+    end=time.time()+a.seconds
+    env=dict(os.environ,CUDA_VISIBLE_DEVICES="0",CUDA_DEVICE_ORDER="PCI_BUS_ID",MUJOCO_GL="egl",
+             PYOPENGL_PLATFORM="egl",MUJOCO_EGL_DEVICE_ID="0",HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",
+             PYTHONHASHSEED="7",PYTHONDONTWRITEBYTECODE="1",
+             PYTHONPATH=os.pathsep.join(map(str,[paths.ROOT/"openvla-oft",paths.ROOT/"LIBERO"])))
+    for part in parts:
+        if (base/"STOP").exists() or time.time()+180>end:return
+        root=base/part
+        if part=="h12":probe(base,end,a)
+        if part=="future":check(len(restore(base/"h10"))==400,"H10 required")
+        if not root.exists():prepare(root,part)
+        p,profile=validate(root)
+        check(p["part"]==part and Path(profile["sim_python"]).absolute()==Path(sys.executable).absolute(),"part/simulator")
+        check(initial_states()==p["states"],"initial state changed")
+        inspect(profile,True,{PI})
+        if part!="h12":validate_pi(profile["models"][PI])
+        print(part,len(p["cells"]),root/"plan.json",flush=True)
+        approval(root/"approval.json",dict(plan=sha(root/"plan.json"),decision="yes"))
+        if (root/"finished.json").exists():
+            check(len(restore(root))==len(p["cells"])+(400 if part=="future" else 0),"incomplete stage")
+            continue
+        for phase in ("Smoke","Study"):
+            gate=root/"smoke.json"
+            if phase=="Smoke" and gate.exists():continue
+            if phase=="Study":
+                artifacts(read(gate)["artifacts"])
+                print("Review",gate,"cases",read(gate)["cases"])
+                approval(root/"study.json",study_scope(root))
+            if time.time()+180>end or (base/"STOP").exists():return
+            env["MEASUREMENT_PHASE"]=part+" "+phase
+            journal(root,"lease",phase=phase,lease=sha(lease),end=end)
+            supervise([sys.executable,HERE,"worker",root,str(end-25)],env,UUID,base,a.reserve,
+                      end-time.time()-30,a.bytes)
+            if not (gate if phase=="Smoke" else root/"finished.json").exists():return
+    status(base)
+    if a.report:
+        from pi_report import report
+        report(base)
+
+
+def main():
+    import tempfile
+    parser=argparse.ArgumentParser()
+    sub=parser.add_subparsers(dest="op",required=True)
+    sub.add_parser("new")
+    for op in ("run","worker","status","report","preflight"):
+        q=sub.add_parser(op)
+        q.add_argument("base",type=Path)
+        if op=="worker":q.add_argument("end",type=float)
+        if op=="run":
+            for name in ("seconds","bytes","reserve"):q.add_argument("--"+name,type=int,required=True)
+            q.add_argument("--parts",default="h10,h12,future")
+            q.add_argument("--report",action="store_true")
+    a=parser.parse_args()
+    if a.op=="new":
+        print(tempfile.mkdtemp(prefix="pi-k8-",dir=RUNS))
+        return
+    base=a.base.resolve(strict=True)
+    if a.op=="worker":return worker(base,a.end)
+    if a.op=="status":return status(base)
+    os.environ.update(LIBERO_CONFIG_PATH=str(BASE/"h100-state/libero-config"),HF_HOME=str(BASE/"h100-state/huggingface"),
+                      CUDA_VISIBLE_DEVICES="",PYTHONDONTWRITEBYTECODE="1")
+    if a.op=="report":
+        from pi_report import report
+        media(base)
+        return report(base)
+    if a.op=="preflight":
+        media(base)
+        profile=read(RUNS/"priority-YJaBCiNJ/pi-smoke/approved-profile.json")
+        print(inspect(profile,True,{PI}))
+        validate_pi(profile["models"][PI])
+        print("states",len(initial_states()),"free",shutil.disk_usage(base).free)
+        return
+    with (RUNS/".pi-k8.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        run(base,a)
+
+
+if __name__=="__main__":main()

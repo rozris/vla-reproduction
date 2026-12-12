@@ -43,7 +43,16 @@ def worker(spec,root,h,attempt):
         obs=dict(z)
     _,key=jax.random.split(policy._rng)
     noise=jax.random.normal(key,(1,h,policy._model.action_dim))
-    actions=backend.predict(obs,read(spec["configuration"])["language"])
+    language=read(spec["configuration"])["language"]
+    actions=backend.predict(obs,language)
+    if h==12:
+        from policy_boundary import boundaries
+        from evidence import identical
+        prepare,_,_=boundaries("pi05",backend)
+        policy._rng=jax.random.key(7)
+        explicit=policy.infer(prepare(obs,language),noise=np.asarray(noise))["actions"]
+        identical(actions,explicit,"explicit initial noise equivalence")
+        np.save(root/f"explicit-noise-{attempt}.npy",np.asarray(noise))
     check(actions.shape==(h,7) and np.isfinite(actions).all(),"official action shape")
     check(np.array_equal(jax.random.key_data(policy._rng),jax.random.key_data(jax.random.split(jax.random.key(7))[0])),"RNG consumption")
     base=root/f"h{h}-{attempt}"
@@ -59,6 +68,7 @@ def main():
     p.add_argument("spec",type=Path);p.add_argument("out",type=Path)
     p.add_argument("--approved-sha");p.add_argument("--worker",type=int,choices=(10,12))
     p.add_argument("--attempt",type=int)
+    p.add_argument("--tune",action="store_true")
     a=p.parse_args()
     s=read(a.spec);out=a.out.resolve()
     if a.worker:
@@ -67,16 +77,25 @@ def main():
     from smoke import inspect,supervise
     from time import monotonic
     check(a.approved_sha==sha(a.spec) and s["gpu_uuid"]==UUID,"probe approval")
-    for key in ("profile","wire","configuration","h12_autotune"):
+    for key in (["profile","wire","configuration"] if a.tune else ["profile","wire","configuration","h12_autotune"]):
         check(sha(s[key])==s[key+"_sha256"],key+" changed")
     profile=read(s["profile"]);inspect(profile,True,{"pi05"})
     c=profile["models"]["pi05"];validate_pi(c)
     out.mkdir()
     deadline=monotonic()+s["seconds"]
-    for h in (10,12):
+    for h in ([12] if a.tune else [10,12]):
         env=model_environment(c,dict(os.environ,CUDA_DEVICE_ORDER="PCI_BUS_ID",CUDA_VISIBLE_DEVICES="0",
             HF_HUB_OFFLINE="1",PYTHONDONTWRITEBYTECODE="1",PYTHONHASHSEED="7",
             PYTHONPATH=os.pathsep.join(map(str,[paths.ROOT/"openvla-oft",Path(c["upstream"])/"src"]))))
+        if a.tune:
+            flags=[flag for flag in shlex.split(env["XLA_FLAGS"]) if "autotune" not in flag]
+            target=out/"h12.pbtxt"
+            env["XLA_FLAGS"]=shlex.join(flags+["--xla_gpu_dump_autotune_results_to="+str(target)])
+            supervise([c["python"],Path(__file__).resolve(),a.spec.resolve(),out,"--worker","12","--attempt","0"],
+                      env,UUID,out,s["reserve_bytes"],deadline-monotonic()-15,s["budget_bytes"])
+            check(target.is_file() and target.stat().st_size>0,"XLA did not produce H12 tuning data")
+            output(out/"manifest.json",dict(path=str(target),sha256=sha(target),bytes=target.stat().st_size,spec=sha(a.spec)))
+            return
         if h==12:
             old=c["runtime_assets"]["autotuning"]["path"]
             check(not Path(old).samefile(s["h12_autotune"]),"separate H12 tuning file required")
