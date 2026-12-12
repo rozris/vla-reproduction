@@ -1,6 +1,6 @@
 # K=8 時間整合実験
 
-Stage 1はOFT単独のA1 H8/H12、21基本試行、4 capture比較を要求する。H12のprefix・第9 Action監査を含む。元の成功率に関係なく旧候補220件を固定版auditorで判定する。全件採用時のStage 1新規測定は480件。π0.5やFutureのGPU試験はStage 1の依存条件に含めない。Smokeの容量見積もりとsupervisorの旧表示は完全Smoke用の保守的な値。
+Stage 1はOFT単独のA1 H8/H12、21基本試行、4 capture比較を要求する。H12のprefix・第9 Action監査を含む。元の成功率に関係なく旧候補220件を固定版auditorで判定する。全件採用時のStage 1新規測定は480件。π0.5やFutureのGPU試験はStage 1の依存条件に含めない。Smokeの容量見積もりは完全Smoke用の保守的な値。
 
 専用worktreeの experiments/spatial10-stage1 で実行する。既存のOFT profileは861fc76版を使用する。
 
@@ -34,7 +34,7 @@ Stage 3用には同じ固定SHAから refresh-oft を --alignment-stage1 なし�
 "$SIM" priority_plan.py alignment-review "$STAGE3/study" "$STAGE3/oft" --controls "$D/study" --reviewer "$USER"
 ```
 
-同一SHA・同一条件のStage 1完了700件のreceiptを再検査する。旧採用証跡は全ファイルhashと条件、今回測定したセルは評価器を再監査する。Stage 3 planには対照700件とFuture 1500件を含む。別のSHAの既存部分Study ledgerからの移行は対象外。現行reportでは取り込んだ対照もlegacyと表示されるので、元のStage 1のledgerで旧測定／新規測定を区別する。
+同一SHA・同一条件のStage 1完了700件のreceiptを再検査する。旧採用証跡は全ファイルhashと条件、今回測定したセルは評価器を再監査する。Stage 3 planには対照700件とFuture 1500件を含む。別のSHAの既存部分Study ledgerからの移行は対象外。取り込んだ対照も旧採用・新規測定の区別を保持する。
 
 GainとOracleの対応境界の比較はCPUで実行する。
 

@@ -29,6 +29,7 @@ def summarize(root):
             if not f.exists():continue
             entry=read(f);source="new"
             check(entry["cell_id"]==cid and entry["plan_sha256"]==pin and entry["audit"]=="PASS","ledger row")
+        source=entry.get("measurement_source",source)
         m=entry["metrics"];progress[priority][source]+=1
         progress[priority]["valid_failures"]+=int(not m["success"])
         rec=dict(row["coordinate"],cell_id=cid,initial=c["initial"],effective_overlap_pct=100*c["L"]/c["K"],

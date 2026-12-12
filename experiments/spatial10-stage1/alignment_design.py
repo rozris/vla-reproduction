@@ -77,5 +77,5 @@ def import_controls(source, dest, rows, smoke):
         output(path,dict(source_plan=pin,source_receipt=entry["sha256"],artifacts=pins,
                          signatures={k:signature(k) for k in pins},auditor_revision=revision))
         controls[cid]=dict(episode=str(ep),receipt=str(path),sha256=sha(path),metrics=measured,
-                           auditor_revision=revision)
+                           auditor_revision=revision,measurement_source="legacy" if cid in review["adopted"] else "new")
     return controls
