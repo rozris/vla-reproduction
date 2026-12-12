@@ -225,10 +225,24 @@ def review(a):
     from bridge import records
     from evidence import compare_trials
     root=a.work.resolve();root.mkdir()
-    oft,pi=a.oft.resolve(),a.pi.resolve()
-    s,p,proof=smoke_evidence(oft,pi)
+    oft=a.oft.resolve()
+    stage1=getattr(a,"cmd","")=="alignment-review"
+    stage=(3 if getattr(a,"controls",None) else 1) if stage1 else None
+    if stage1:
+        from oft_audit import audit
+        audit(oft,sha(oft/"approved-profile.json"))
+        s=read(oft/"approved-profile.json")
+        check(not s.get("fifo_only"),"Stage 1 requires H8 and H12 Smoke")
+        if stage==3:check(not s.get("alignment_stage"),"Future requires full OFT Smoke")
+        pi=None
+        proof=None
+    else:
+        pi=a.pi.resolve()
+        s,p,proof=smoke_evidence(oft,pi)
+        check(not s.get("alignment_stage"),"alignment Smoke requires alignment review")
     ceiling=1 if s.get("fifo_only") else 4
-    check(Path(s["sim_python"])==Path(p["sim_python"]) and s["base"]==p["base"],"shared simulator")
+    if stage1:ceiling=1
+    if not stage1:check(Path(s["sim_python"])==Path(p["sim_python"]) and s["base"]==p["base"],"shared simulator")
     base=Path(s["base"])
     checkpoint=base/"h100-state/spatial-checkpoint-01.json"
     md=read(oft/"a1/h8/policy_metadata.json")
@@ -238,15 +252,20 @@ def review(a):
                                          model_id=md["model_id"],checkpoint_revision=md["checkpoint_revision"]))
     output(contractfiles["normalization"],dict(unnorm_key=md["unnorm_key"],manifest=PIN,gripper="-sign(2*g-1)"))
     output(contractfiles["environment_lock"],s["freeze_sha256"])
-    files={OFT:{k:str(v) for k,v in contractfiles.items()},PI:p["models"][PI]["contracts"]}
+    files={OFT:{k:str(v) for k,v in contractfiles.items()}}
+    if not stage1:files[PI]=p["models"][PI]["contracts"]
     pins={m:{k:sha(v) for k,v in rr.items()} for m,rr in files.items()}
-    states=initial_states(); rows=conditions(states,pins)
+    states=initial_states(); rows=review_rows(states,pins,stage)
     catalog=scan(base/"h100-runs")
     by_coord={r["provisional_id"]:r for r in catalog["rows"]}
     output(root/"inventory.json",catalog)
     adopted={};excluded={}
     trees={k:Path(s[name]) for k,name in (("ref","old_h8_tree"),("remaining","old_h8_tree"),("h12","old_h12_tree"),("future","old_future_tree"))}
+    if stage==3:
+        from alignment_design import import_controls
+        adopted.update(import_controls(a.controls,root,rows,oft))
     for row in rows:
+        if row["cell_id"] in adopted:continue
         if row["priority"]>ceiling or not row["source"]:continue
         cid=row["cell_id"];item=by_coord[digest(row["coordinate"])]
         try:
@@ -264,11 +283,21 @@ def review(a):
             adopted[cid]=dict(episode=str(ep),receipt=str(receipt),sha256=sha(receipt),auditor_revision=result["auditor_revision"],metrics=metrics(ep,row["conditions"]))
         except (OSError,KeyError,ValueError,subprocess.CalledProcessError) as e:
             excluded[cid]=str(e)
-    art=[oft/"oft-review.json",oft/"approved-profile.json",pi/"pi05-review.json",pi/"approved-profile.json",
-         root/"inventory.json",base/"h100-runs/stage1-pi05-v4-20261209-044337/pi05-review.json",*[Path(path) for v in files.values() for path in v.values()]]
+    art=[oft/"oft-review.json",oft/"approved-profile.json",
+         root/"inventory.json",*[Path(path) for v in files.values() for path in v.values()]]
+    if not stage1:art.extend([pi/"pi05-review.json",pi/"approved-profile.json",base/"h100-runs/stage1-pi05-v4-20261209-044337/pi05-review.json"])
     output(root/"review.json",dict(schema="priority-review-v1",reviewer=a.reviewer,code=code(),models=files,pi_compatibility=proof,max_priority=ceiling,
-        pins=pins,states=states,oft=str(oft),pi=str(pi),artifacts={str(x):sha(x) for x in art},adopted=adopted,excluded=excluded))
+        pins=pins,states=states,oft=str(oft),pi=str(pi) if pi else None,alignment_stage=stage,artifacts={str(x):sha(x) for x in art},adopted=adopted,excluded=excluded))
     print("review",sha(root/"review.json"),"adopted",len(adopted),"new",sum(x["priority"]<=ceiling for x in rows)-len(adopted))
+
+
+def review_rows(states,pins,stage):
+    if stage:
+        from alignment_design import stage_rows
+        check(stage in (1,3),"unsupported measurement stage")
+        controls=stage_rows(1,states,pins)
+        return controls if stage==1 else controls+stage_rows(3,states,pins)
+    return conditions(states,pins)
 
 
 def plan(a):
@@ -279,8 +308,8 @@ def plan(a):
     deadline=datetime.fromisoformat(a.deadline)
     check(deadline.utcoffset() is not None and deadline.timestamp()>datetime.now().timestamp(),"future deadline with UTC offset required")
     check(a.max_seconds>a.margin>0 and a.bytes>0 and a.reserve>=0,"invalid resource envelope")
-    rows=conditions(r["states"],r["pins"])
-    output(root/"plan.json",dict(schema="priority-plan-v1",code=code(),review_sha256=a.review_sha,scope=[OFT,PI],
+    rows=review_rows(r["states"],r["pins"],r.get("alignment_stage"))
+    output(root/"plan.json",dict(schema="priority-plan-v1",code=code(),review_sha256=a.review_sha,scope=[OFT] if r.get("alignment_stage") else [OFT,PI],
           cells=rows,gpu=UUID,priority=a.priority,deadline=deadline.timestamp(),seconds=a.max_seconds,
           margin=a.margin,budget_bytes=a.bytes,reserve=a.reserve))
     for i in range(1,a.priority+1):
@@ -292,8 +321,8 @@ def plan(a):
 
 def load(root,approved=True):
     p=read(root/"plan.json");r=read(root/"review.json");pin=sha(root/"plan.json")
-    check(p["scope"]==[OFT,PI] and p["gpu"]==UUID and p["code"]==r["code"]==code() and
-          p["review_sha256"]==sha(root/"review.json") and p["cells"]==conditions(r["states"],r["pins"]),"plan/checkout mismatch")
+    check(p["scope"]==([OFT] if r.get("alignment_stage") else [OFT,PI]) and p["gpu"]==UUID and p["code"]==r["code"]==code() and
+          p["review_sha256"]==sha(root/"review.json") and p["cells"]==review_rows(r["states"],r["pins"],r.get("alignment_stage")),"plan/checkout mismatch")
     check(1<=p["priority"]<=r["max_priority"]<=4,"priority exceeds reviewed Smoke scope")
     if approved:
         a=read(root/"approval.json")
@@ -303,11 +332,15 @@ def load(root,approved=True):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser();sub=parser.add_subparsers(dest="cmd",required=True)
+    q=sub.add_parser("alignment-review")
+    q.add_argument("work",type=Path);q.add_argument("oft",type=Path);q.add_argument("--reviewer",required=True)
+    q.add_argument("--controls",type=Path,help="completed OFT stage 1 directory for stage 3")
     q=sub.add_parser("audit-pi")
     q.add_argument("pi",type=Path)
     q=sub.add_parser("refresh-oft")
     q.add_argument("old",type=Path);q.add_argument("out",type=Path)
-    q.add_argument("--fifo-only",action="store_true")
+    scope=q.add_mutually_exclusive_group()
+    scope.add_argument("--fifo-only",action="store_true");scope.add_argument("--alignment-stage1",action="store_true")
     q=sub.add_parser("pi-profile")
     for k in ("old","out"):q.add_argument(k,type=Path)
     q.add_argument("--asset",action="append",default=[],metavar="ROLE=FILE");q.add_argument("--env",type=Path)
@@ -325,12 +358,12 @@ if __name__=="__main__":
     elif a.cmd=="refresh-oft":
         spec=read(a.old)
         check(spec["code_commit"]==PI_SMOKE_REV and spec["approved_scope"]=="oft","unexpected source profile")
-        spec.update(code_commit=code()["commit"],fifo_only=a.fifo_only)
+        spec.update(code_commit=code()["commit"],fifo_only=a.fifo_only,alignment_stage=1 if a.alignment_stage1 else None)
         inspect(spec,True,{"oft"})
         output(a.out,spec)
         print("OFT profile",sha(a.out),"FIFO only",a.fifo_only)
     elif a.cmd=="pi-profile":pi_profile(a.old,a.out,dict(x.split("=",1) for x in a.asset),a.env)
-    elif a.cmd=="review":review(a)
+    elif a.cmd in ("review","alignment-review"):review(a)
     elif a.cmd=="plan":plan(a)
     else:
         p,r,pin=load(a.work,False)

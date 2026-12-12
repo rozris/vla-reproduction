@@ -47,8 +47,10 @@ def audit(out,approved_sha):
                out/"h12-fifo-0-0/plan.json")
     check(a1==read(out/"a1-bridge.json"),"A1 bridge replay")
     fifo_only=s.get("fifo_only",False)
+    alignment=s.get("alignment_stage")==1
+    cells,pairs_count=(12,2) if fifo_only else (21,4) if alignment else (66,6)
     for family,mode,p,d in groups():
-        if fifo_only and family!="h8":continue
+        if (fifo_only and family!="h8") or (alignment and family=="future"):continue
         group=out/f"{family}-{mode}-{p}-{d}"
         validate_plan(read(group/"plan.json"),family,mode,p,d)
         root=group/"attempt"
@@ -69,7 +71,7 @@ def audit(out,approved_sha):
                     check(read(ep/"oracle-sync.json")==dict(status="PASS",sync=str(sync.relative_to(out)),oracle=ep.name),"Oracle receipt")
             if family=="h12":
                 check(prefix(root,task)==read(root/f"prefix-{task}.json"),"H12 prefix receipt")
-    check(read(out/"oft-complete.json")==dict(extension_cells=12 if fifo_only else 66,capture_pairs=2 if fifo_only else 6,a1_horizons=[8,12],episodes=expected),
+    check(read(out/"oft-complete.json")==dict(extension_cells=cells,capture_pairs=pairs_count,a1_horizons=[8,12],episodes=expected),
           "OFT schedule")
     print("PASS: fixed A1 and",len(expected),"episodes. Human review pending.")
 

@@ -147,7 +147,7 @@ def worker(root,limit,end):
     check(1<=limit<=p["priority"] and end<=p["deadline"],"worker limits")
     done=restore(root,p,r,pin)
     recover(root,p,r,pin,done)
-    pi=read(Path(r["pi"])/"approved-profile.json")["models"]["pi05"]
+    if not r.get("alignment_stage"):pi=read(Path(r["pi"])/"approved-profile.json")["models"]["pi05"]
     oft=Path(r["oft"]);spec=read(oft/"approved-profile.json")
     durations=[];current=None
     with ExitStack() as stack:
@@ -197,8 +197,8 @@ def run(root,limit):
     with (root/"runner.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         artifacts(r["artifacts"])
-        pi=read(Path(r["pi"])/"approved-profile.json")
-        inspect(pi,True,{"pi05"});validate_pi(pi["models"]["pi05"])
+        if not r.get("alignment_stage"):pi=read(Path(r["pi"])/"approved-profile.json")
+        if not r.get("alignment_stage"):inspect(pi,True,{"pi05"});validate_pi(pi["models"]["pi05"])
         oft=read(Path(r["oft"])/"approved-profile.json")
         preflight(oft,True)
         check(Path(sys.executable).absolute()==Path(oft["sim_python"]).absolute(),"use approved sim interpreter")

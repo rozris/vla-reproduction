@@ -49,6 +49,8 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
     from libero.libero import benchmark
     model=config["model"]; h=MODELS[model]
     k=5 if phase=="official-sync" and model=="pi05" else h
+    if model=="pi05" and config.get("alignment_k8") and phase!="official-sync":
+        k=8
     suite=benchmark.get_benchmark_dict()["libero_spatial"]()
     item=suite.get_task(task);initial=suite.get_task_init_states(task)[trial]
     cond=dict(**CLOCK,model=model,policy="fifo",H=h,K=k,p=p,L=(k*p+99)//100,delta_pct=0,task=task,trial=trial)

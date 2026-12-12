@@ -168,8 +168,10 @@ def run(spec,out):
     common=["--base",base,"--a1",a1]
     progress=[]
     fifo_only=spec.get("fifo_only",False)
+    alignment=spec.get("alignment_stage")==1
+    cells,pairs_count=(12,2) if fifo_only else (21,4) if alignment else (66,6)
     for family,mode,p,d in groups():
-        if fifo_only and family=="future":continue
+        if (fifo_only or alignment) and family=="future":continue
         root=out/f"{family}-{mode}-{p}-{d}";root.mkdir()
         subprocess.run([sim,child,"plan",family,root,*common,"--predictor",mode,"--p",str(p),"--delta",str(d)],check=True)
         plan=root/"plan.json"
@@ -225,12 +227,12 @@ def run(spec,out):
                             sync=out/"h8-fifo-0-0"/"attempt"/f"task{task}-trial0-p0-fifo_full"
                             compare_trials(records(sync,False,"oft-h8"),records(ep,True,"oft-h8"))
                             output(ep/"oracle-sync.json",dict(status="PASS",sync=str(sync.relative_to(out)),oracle=ep.name))
-                        print("audited",len(progress),"/",14 if fifo_only else 72,ep,flush=True)
+                        print("audited",len(progress),"/",cells+pairs_count,ep,flush=True)
                     if family=="h12":output(attempt/f"prefix-{task}.json",prefix(attempt,task))
             finally:
                 stop_server(srv, timeout=30)
-    check(len(set(progress))==(14 if fifo_only else 72) and corpus_files(old/"corpus.json")==source_pins,"Smoke evidence")
-    output(out/"oft-complete.json",dict(extension_cells=12 if fifo_only else 66,capture_pairs=2 if fifo_only else 6,a1_horizons=[8,12],episodes=progress))
+    check(len(set(progress))==(cells+pairs_count) and corpus_files(old/"corpus.json")==source_pins,"Smoke evidence")
+    output(out/"oft-complete.json",dict(extension_cells=cells,capture_pairs=pairs_count,a1_horizons=[8,12],episodes=progress))
 
 
 if __name__=="__main__":
