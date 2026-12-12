@@ -47,7 +47,7 @@ def stats(rows):
             task_rates=rates,success_rate=average(rates),task_weighted_success_s=average(times),
             **{k:average([r.get(k) for r in rs]) for k in ("success_physics_s","physics_s","requests","mean_rtt_ms",
                "requests_per_physics_s","mean_alignment_error_ms","mean_observation_age_ms","mean_source_age_ms",
-               "eef_mm","shadow_s","render_s","step_s","server_api_s","trace_io_s","audit_s","worker_elapsed_s")}))
+               "main_step_s","main_capture_s","receiver_npz_with_hash_s","eef_mm","shadow_s","render_s","step_s","server_api_s","trace_io_s","audit_s","worker_elapsed_s")}))
     return result
 
 
@@ -70,6 +70,7 @@ def chunks(r):
 def extras(r):
     ep=Path(r["episode"])
     if r["model"]==PI:
+        r.update(read(ep/"host-timing.json"))
         log=[read(p) for p in sorted((ep/"model").glob("*.json"))]
         for k in ("server_api_s","trace_io_s","preprocess_s","postprocess_s"):
             r[k]=sum(e[k] for e in log)
@@ -134,7 +135,7 @@ def plots(out,summary,paired):
             if name=="task":
                 points.extend((tag+" task"+str(i),v) for i,v in enumerate(r[key]))
             elif name=="wall":
-                points.extend((tag+" "+k,r[k]) for k in ("step_s","render_s","shadow_s","server_api_s","trace_io_s","audit_s"))
+                points.extend((tag+" "+k,r[k]) for k in ("main_step_s","main_capture_s","receiver_npz_with_hash_s","step_s","render_s","shadow_s","server_api_s","trace_io_s","audit_s"))
             elif name=="prediction":points.append((tag+f' SR={r["success_rate"]:.3f}',r[key]))
             elif name!="models":points.append((tag,r[key]))
         if name=="models":
@@ -174,6 +175,8 @@ def report(base):
         log=root/"progress.jsonl"
         times={e["cell"]:e["audit_s"] for s in log.open() if s.endswith("\n")
                for e in [json.loads(s)] if e["event"]=="complete" and e["phase"]=="study"}
+        pin=sha(root/"plan.json")
+        revision=code()["commit"]
         for row in p["cells"]:
             cid=row["cell_id"]
             if cid not in done:continue
@@ -181,8 +184,8 @@ def report(base):
             entry=done[cid]
             entries[cid]=dict(conditions=row["conditions"],metrics=entry["metrics"],audit_s=times.get(cid),
                 source="new",stage=4 if part=="future" else 2,episode=entry["episode"],receipt=entry["receipt"],
-                receipt_sha=entry["sha256"],plan_sha=sha(root/"plan.json"),approval_sha=sha(root/"study.json"),
-                code_sha=p["code"]["commit"],auditor_sha=code()["commit"])
+                receipt_sha=entry["sha256"],plan_sha=pin,approval_sha=sha(root/"study.json"),
+                code_sha=p["code"]["commit"],auditor_sha=revision)
     rows=[]
     valid={digest(c):s for s,c in design_rows()}
     states={}

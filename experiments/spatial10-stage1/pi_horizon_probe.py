@@ -19,6 +19,9 @@ from priority_plan import validate_pi
 def worker(spec,root,h,attempt):
     check(os.environ.get("SPATIAL10_SUPERVISED")==str(os.getpgrp()) and
           os.environ.get("CUDA_VISIBLE_DEVICES")=="0","supervisor required")
+    from priority_runner import lease_watch
+    import time
+    lease_watch(spec.get("deadline",time.time()+spec["seconds"]))
     offline_worker()
     import jax
     from flax import nnx
@@ -75,14 +78,16 @@ def main():
         worker(s,out,a.worker,a.attempt)
         return
     from smoke import inspect,supervise
-    from time import monotonic
+    from time import monotonic,time
     check(a.approved_sha==sha(a.spec) and s["gpu_uuid"]==UUID,"probe approval")
     for key in (["profile","wire","configuration"] if a.tune else ["profile","wire","configuration","h12_autotune"]):
         check(sha(s[key])==s[key+"_sha256"],key+" changed")
     profile=read(s["profile"]);inspect(profile,True,{"pi05"})
     c=profile["models"]["pi05"];validate_pi(c)
     out.mkdir()
-    deadline=monotonic()+s["seconds"]
+    deadline=monotonic()+min(s["seconds"],s.get("deadline",time()+s["seconds"])-time())
+    check(deadline-monotonic()>35,"expired probe")
+    started=monotonic()
     for h in ([12] if a.tune else [10,12]):
         env=model_environment(c,dict(os.environ,CUDA_DEVICE_ORDER="PCI_BUS_ID",CUDA_VISIBLE_DEVICES="0",
             HF_HUB_OFFLINE="1",PYTHONDONTWRITEBYTECODE="1",PYTHONHASHSEED="7",
@@ -94,7 +99,7 @@ def main():
             supervise([c["python"],Path(__file__).resolve(),a.spec.resolve(),out,"--worker","12","--attempt","0"],
                       env,UUID,out,s["reserve_bytes"],deadline-monotonic()-15,s["budget_bytes"])
             check(target.is_file() and target.stat().st_size>0,"XLA did not produce H12 tuning data")
-            output(out/"manifest.json",dict(path=str(target),sha256=sha(target),bytes=target.stat().st_size,spec=sha(a.spec)))
+            output(out/"manifest.json",dict(path=str(target),sha256=sha(target),bytes=target.stat().st_size,spec=sha(a.spec),supervised_s=monotonic()-started))
             return
         if h==12:
             old=c["runtime_assets"]["autotuning"]["path"]
@@ -103,12 +108,13 @@ def main():
             flags[flags.index("--xla_gpu_load_autotune_results_from="+old)]="--xla_gpu_load_autotune_results_from="+s["h12_autotune"]
             env["XLA_FLAGS"]=shlex.join(flags)
         for i in (1,2):
+            check(deadline-monotonic()>35,"expired probe")
             supervise([c["python"],Path(__file__).resolve(),a.spec.resolve(),out,"--worker",str(h),"--attempt",str(i)],
                       env,UUID,out,s["reserve_bytes"],deadline-monotonic()-15,s["budget_bytes"])
         check(read(out/f"h{h}-1.json")==read(out/f"h{h}-2.json") and
               sha(out/f"h{h}-1.npy")==sha(out/f"h{h}-2.npy"),"process repeatability")
     check(read(out/"h10-1.json")["weights"]==read(out/"h12-1.json")["weights"],"weights differ")
     diff=np.load(out/"h10-1.npy")[:8]-np.load(out/"h12-1.npy")[:8]
-    output(out/"result.json",dict(spec=sha(a.spec),prefix_rmse=float(np.sqrt(np.mean(diff**2)))))
+    output(out/"result.json",dict(spec=sha(a.spec),supervised_s=monotonic()-started,prefix_rmse=float(np.sqrt(np.mean(diff**2)))))
 
 if __name__=="__main__":main()

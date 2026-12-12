@@ -2,6 +2,7 @@
 import json
 import random
 import uuid
+from time import perf_counter
 from pathlib import Path
 import numpy as np
 import paths
@@ -72,6 +73,18 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
             world,shadow=worlds(env,item,initial)
         else:
             world=Physics(env)
+        timed=model=="pi05" and k==8
+        times={}
+        def measure(key,fn):
+            def wrapped(*args,**kw):
+                start=perf_counter()
+                try:return fn(*args,**kw)
+                finally:times[key]=times.get(key,0.)+perf_counter()-start
+            return wrapped
+        if timed:
+            world.capture=measure("main_capture_s",world.capture)
+            world.step=measure("main_step_s",world.step)
+        store=measure("receiver_npz_with_hash_s",save) if timed else save
         cfg=dict(conditions=cond,cell_id=digest(cond),attempt_id=uuid.uuid4().hex,server_instance=instance,
                  runtime_assets=config.get("runtime_assets",{}), runtime_env=config.get("runtime_env",{}),
                  phase=phase,model=model,H=h,language=language,start_state=world.telemetry(),contracts=pins)
@@ -84,12 +97,12 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
             nonlocal seq
             seq+=1
             wire={key:np.array(obs[key],copy=True) for key in RAW_KEYS}
-            save(root/f"sent-{seq:05}.npz",wire)
+            store(root/f"sent-{seq:05}.npz",wire)
             reply=rpc(ch,command="predict")
             if reply["instance"]!=instance or reply["sequence"]!=seq: raise ValueError("unexpected response")
             chunk=received_actions(model,reply["canonical"],h)
             name=f"{seq:05d}"
-            pin=save(root/(name+".npz"),dict(**wire,canonical=chunk))
+            pin=store(root/(name+".npz"),dict(**wire,canonical=chunk))
             output(root/(name+".json"),dict(**{k:cfg[k] for k in ("cell_id","attempt_id","server_instance","model","language")},
                    sequence=seq,ordinal=seq if seq<=2 else seq-2,role="warmup" if seq<=2 else "policy",receiver_sha256=pin,
                    gripper=gripper_diagnostics(chunk)))
@@ -101,6 +114,7 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
         if future:
             from pi_alignment import forecast
             result=forecast(root,world,shadow,predict,cond)
+            output(root/"host-timing.json",times)
             rpc(ch,command="verify")
             return result
         with (root/"events.jsonl").open("x") as log:
@@ -118,6 +132,7 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
             else: runner=evaluate
             result=runner(world,predict,record,k=k,p=p,extra_capture=extra)
         output(root/"terminal.json",result)
+        if timed:output(root/"host-timing.json",times)
         rpc(ch,command="verify")
         return result
     except Exception as e:

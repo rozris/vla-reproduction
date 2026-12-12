@@ -10,7 +10,7 @@ import paths
 from batch import output
 from inventory import read,sha
 from design import digest
-from pi_batch import selected,worker,approval,study_scope,approved,restore
+from pi_batch import signature,selected,worker,approval,study_scope,approved,restore
 from pi_report import stats,plots
 from pi_alignment import compare,events
 from verify import verify_episode,reference_inputs
@@ -50,7 +50,8 @@ class Batch(unittest.TestCase):
             output(root/"smoke.json",{})
             output(root/"study.json",study_scope(root))
             proof=root/"a"
-            output(proof,dict(plan=sha(root/"plan.json"),cell="a",episode="x",metrics={},pins={},signatures={},dependencies={}))
+            f=str(root/"plan.json")
+            output(proof,dict(plan=sha(root/"plan.json"),cell="a",episode="x",metrics={},pins={f:sha(f)},signatures={f:signature(f)},dependencies={}))
             output(root/"ledger/a.json",dict(episode="x",metrics={},receipt=str(proof),sha256=sha(proof)))
             with patch("pi_batch.approved",return_value=(p,{})):
                 self.assertEqual(list(restore(root)),["a"])
@@ -106,7 +107,7 @@ class Batch(unittest.TestCase):
                 output(ep/"handshake.json",dict(context,instance="server",phase="study",initial_rng="rng",
                     model="pi05",group=c["sampling"]["group_sha256"],seed=c["sampling"]["seed"],
                     upstream=spec.revision,horizon=c["H"],denoising_steps=spec.denoising_steps,
-                    runtime_env={},contracts={k:sha(v) for k,v in cfg["contracts"].items()}))
+                    runtime_assets_digest=digest({}),runtime_env={},contracts={k:sha(v) for k,v in cfg["contracts"].items()}))
                 return dict(initial_rng="rng")
             if command=="verify":
                 output(ep/"audit.json",verify_episode(ep,cfg["conditions"],"study"))
@@ -137,3 +138,43 @@ class Batch(unittest.TestCase):
             self.assertEqual((ninth["generated_index"],ninth["error_ms"]),(4,0))
             self.assertEqual(ninth["action"][-1],-1.0080502659049033)
             self.assertGreater(read(root/"gain/audit.json")["shadow"]["observation_mae"][0]["metrics"]["eef_l2_mm"],0)
+
+    def test_cli_study_requires_smoke_review_then_resumes(self):
+        import pi_batch as b
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d)
+            root=base/"h10"
+            root.mkdir()
+            output(root/"plan.json",{})
+            args=SimpleNamespace(parts="h10",seconds=3600,bytes=1000000,reserve=0,report=False)
+            calls=[]
+            def launch(cmd,env,*unused):
+                calls.append(env["MEASUREMENT_PHASE"])
+                self.assertEqual(env["CUDA_VISIBLE_DEVICES"],"0")
+                if len(calls)==1:
+                    self.assertFalse((root/"study.json").exists())
+                    pin=sha(root/"plan.json")
+                    output(root/"smoke.json",dict(cases=14,plan=pin,restart=True,artifacts={str(root/"plan.json"):pin}))
+                else:
+                    self.assertEqual(read(root/"study.json"),study_scope(root))
+                    output(root/"finished.json",{})
+            with patch.object(b,"RUNS",base),patch.object(b,"media"),patch.object(b,"inspect"),patch.object(b,"validate_pi"),patch.object(
+                b,"validate",return_value=(dict(part="h10",states={},cells=[{}]),dict(sim_python=sys.executable,models={"pi05":{}}))),patch.object(
+                b,"initial_states",return_value={}),patch.object(b,"supervise",side_effect=launch),patch.object(
+                b,"restore",return_value={"a":1}),patch("builtins.input",return_value="yes"),patch("signal.signal"),patch("builtins.print"):
+                b.run(base,args)
+                b.run(base,args)
+                self.assertEqual(calls,["h10 Smoke","h10 Study"])
+                self.assertEqual(len(list(base.glob("lease-*"))),2)
+                self.assertEqual(read(base/"lease-000001.json")["prior"],sha(base/"lease-000000.json"))
+
+    def test_media_missing(self):
+        import pi_batch as b
+        with tempfile.TemporaryDirectory() as d,patch.object(b,"BASE",Path(d)),patch(
+             "shutil.which",return_value=None),patch.dict(sys.modules,{"imageio_ffmpeg":None}):
+            with self.assertRaisesRegex(RuntimeError,"ffmpeg unavailable"):b.media(Path(d))
+
+    def test_cross_commit_reject_wrong_tree(self):
+        from pi_import_oft import import_sources
+        with patch("subprocess.check_output",return_value="different"):
+            with self.assertRaisesRegex(ValueError,"unverified"):import_sources(Path("."),None,None)

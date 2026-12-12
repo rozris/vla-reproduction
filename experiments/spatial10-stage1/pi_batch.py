@@ -47,6 +47,7 @@ def validate(root):
     profile=read(root/"profile.json")
     c=profile["models"][PI]
     check(c["alignment_k8"] and c["generation_horizon"]==(12 if p["part"]=="h12" else 10),"H/K")
+    check(p["source_profile"]==sha(RUNS/"priority-YJaBCiNJ/pi-smoke/approved-profile.json"),"profile drift")
     if p["part"]=="h12":
         proof=root.parent/"probe-proof.json"
         check(p["technical"]==sha(proof),"H12 evidence changed")
@@ -101,6 +102,7 @@ def prepare(root,part):
     root.mkdir()
     output(root/"profile.json",profile)
     output(root/"plan.json",dict(code=code(),gpu=UUID,part=part,states=states,cells=rows,
+           control_plan=sha(root.parent/"h10/plan.json") if part=="future" else None,
            technical=sha(root.parent/"probe-proof.json") if part=="h12" else None,
            profile_sha=sha(root/"profile.json"),source_profile=sha(source/"approved-profile.json")))
     (root/"ledger").mkdir()
@@ -112,6 +114,7 @@ def inspect_episode(ep,row,c,done,phase):
     cfg=read(ep/"configuration.json")
     check(all(cfg[k]==c[k] for k in ("contracts","runtime_env","runtime_assets")),"profile binding")
     hello=read(ep/"handshake.json")
+    check(hello["pi_parameter_dtypes"].get("bfloat16",0)>0,"empty BF16 parameter set")
     check(hello["pi_denoising_steps"]==10 and set(hello["pi_parameter_dtypes"])=={"bfloat16"},"sampler")
     result=verify_episode(ep,cond,phase)
     check(result==read(ep/"audit.json"),"independent audit")
@@ -125,6 +128,7 @@ def restore(root,deep=False):
     done={}
     pin=sha(root/"plan.json")
     if p["part"]=="future":
+        check(p["control_plan"]==sha(root.parent/"h10/plan.json"),"control plan drift")
         done=restore(root.parent/"h10",deep)
         check(len(done)==400,"H10 controls incomplete")
     if (root/"study.json").exists():
@@ -138,6 +142,7 @@ def restore(root,deep=False):
         if not path.exists():continue
         entry=read(path)
         proof=read(entry["receipt"])
+        check(proof.get("pins") and set(proof["signatures"])==set(proof["pins"]),"empty or partial receipt")
         check(entry["sha256"]==sha(entry["receipt"]) and proof["plan"]==pin and
               proof["cell"]==cid and proof["episode"]==entry["episode"] and proof["metrics"]==entry["metrics"] and
               proof["dependencies"]=={d:done[d]["sha256"] for d in row["requires"]},"receipt binding")
@@ -297,6 +302,7 @@ def probe(base,end,a):
     for stage in ("tuning","probe"):
         target=base/stage
         final=target/("manifest.json" if stage=="tuning" else "result.json")
+        if (base/"STOP").exists():raise SystemExit("STOP requested")
         if final.exists():
             check(read(final)["spec"]==sha(base/(stage+".json")),"probe provenance")
             continue
@@ -313,7 +319,7 @@ def probe(base,end,a):
             files["h12_autotune"]=Path(m["path"])
             check(sha(files["h12_autotune"])==m["sha256"],"tune drift")
         spec=base/(stage+".json")
-        options=dict(gpu_uuid=UUID,seconds=int(end-time.time())-60,reserve_bytes=a.reserve,
+        options=dict(gpu_uuid=UUID,deadline=end-20,seconds=int(end-time.time())-60,reserve_bytes=a.reserve,
                      budget_bytes=a.bytes-disk_bytes(base),code=code()["commit"])
         for k,v in files.items():
             options[k]=str(v)
@@ -322,6 +328,7 @@ def probe(base,end,a):
         check(options["seconds"]>90 and options["budget_bytes"]>0,"lease exhausted")
         approval(base/(stage+"-approval.json"),dict(stage=stage,spec=sha(spec),scope=read(spec),decision="yes"))
         check(read(spec)["seconds"]<=end-time.time() and read(spec)["budget_bytes"]<=a.bytes,"probe lease")
+        if (base/"STOP").exists():raise SystemExit("STOP requested")
         subprocess.run([sys.executable,HERE.with_name("pi_horizon_probe.py"),spec,target,
                         "--approved-sha",sha(spec),*(["--tune"] if stage=="tuning" else [])],check=True)
     print(read(base/"probe/result.json"))
@@ -354,6 +361,10 @@ def run(base,a):
     check(parts==[k for k in COUNTS if k in parts] and parts,"unordered/unknown stages")
     check(a.seconds>180 and a.bytes>0 and a.reserve>=0,"resource limits")
     check(not subprocess.check_output(["git","-C",paths.ROOT,"status","--porcelain"]),"dirty checkout")
+    for lock in RUNS.glob("time-alignment-*/study/runner.lock"):
+        with lock.open() as f:
+            try:fcntl.flock(f,fcntl.LOCK_SH|fcntl.LOCK_NB)
+            except BlockingIOError:raise RuntimeError("OFT runner still active: "+str(lock))
     media(base)
     used=disk_bytes(base)
     check(used<a.bytes and shutil.disk_usage(base).free>=a.reserve+a.bytes-used,"capacity")
@@ -361,6 +372,10 @@ def run(base,a):
     lease=base/f"lease-{len(leases):06}.json"
     approval(lease,dict(parts=parts,counts=COUNTS,commit=code()["commit"],gpu0=UUID,
              seconds=a.seconds,total_bytes=a.bytes,reserve=a.reserve,prior=sha(leases[-1]) if leases else None))
+    import signal
+    def shutdown(signum,frame):raise SystemExit(128+signum)
+    signal.signal(signal.SIGHUP,shutdown)
+    signal.signal(signal.SIGTERM,shutdown)
     end=time.time()+a.seconds
     env=dict(os.environ,CUDA_VISIBLE_DEVICES="0",CUDA_DEVICE_ORDER="PCI_BUS_ID",MUJOCO_GL="egl",
              PYOPENGL_PLATFORM="egl",MUJOCO_EGL_DEVICE_ID="0",HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",
@@ -393,6 +408,8 @@ def run(base,a):
             gate=root/"smoke.json"
             if phase=="Smoke" and gate.exists():continue
             if phase=="Study":
+                check(read(gate)["cases"]=={"h10":14,"h12":6,"future":14}[part] and
+                      read(gate)["restart"] is True and read(gate)["plan"]==sha(root/"plan.json"),"Smoke gate")
                 artifacts(read(gate)["artifacts"])
                 print("Review",gate,"cases",read(gate)["cases"])
                 approval(root/"study.json",study_scope(root))
@@ -403,7 +420,7 @@ def run(base,a):
                       end-time.time()-30,a.bytes)
             if not (gate if phase=="Smoke" else root/"finished.json").exists():return
     status(base)
-    if a.report:
+    if a.report and not (base/"STOP").exists():
         from pi_report import report
         report(base)
     check(not blocked,"incomplete H12 technical gate")
