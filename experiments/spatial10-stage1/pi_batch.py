@@ -14,6 +14,7 @@ import uuid
 
 import paths
 import pi_device as hw
+from egl_check import gate as egl_gate
 from alignment_design import PI,stage_rows
 from batch import check,code,output,artifacts
 from inventory import read,sha
@@ -49,6 +50,8 @@ def validate(root):
     check(profile["code_commit"]==p["code"]["commit"] and profile["gpu0_uuid"]==UUID,"profile revision")
     c=profile["models"][PI]
     check(c["allocation"]==p["allocation"]==read(root.parent/"allocation.json")["device"],"allocation drift")
+    if p["allocation"]["index"]==1:
+        check(p["egl"]==egl_gate(root.parent,p["allocation"]),"EGL evidence drift")
     check(p["compatibility"]==sha(root.parent/"compatibility-proof.json"),"GPU compatibility drift")
     artifacts(read(root.parent/"compatibility-proof.json"))
     check(c["alignment_k8"] and c["generation_horizon"]==(12 if p["part"]=="h12" else 10),"H/K")
@@ -104,7 +107,12 @@ def prepare(root,part,device):
     check(profile["gpu0_uuid"]==UUID and c["priority_pi"],"pi profile")
     c.update(alignment_k8=True,generation_horizon=12 if part=="h12" else 10)
     c["allocation"]=device
-    c["gpu_proof"]=read(root.parent/"compatibility/h10-1.json")["gpu"]
+    source_run=root.parent
+    imported=root.parent/"compatibility-import.json"
+    if imported.exists():
+        source_run=Path(read(imported)["source"])
+        check(source_run==RUNS/"pi-k8-hlpe914v" and read(imported)["device"]==device,"import binding")
+    c["gpu_proof"]=read(source_run/"compatibility/h10-1.json")["gpu"]
     check(c["gpu_proof"]["device"]==device,"compatibility device")
     if part=="h12" or read(root.parent/"allocation.json")["retune"]:
         manifest=read(root.parent/("tuning" if part=="h12" else "h10-tuning")/"manifest.json")
@@ -120,7 +128,7 @@ def prepare(root,part,device):
     rows=selected(part,states,c["contract_sha256"])
     root.mkdir()
     output(root/"profile.json",profile)
-    output(root/"plan.json",dict(code=code(),gpu=device["uuid"],allocation=device,compatibility=sha(root.parent/"compatibility-proof.json"),part=part,states=states,cells=rows,
+    output(root/"plan.json",dict(code=code(),egl=egl_gate(root.parent,device) if device["index"]==1 else None,gpu=device["uuid"],allocation=device,compatibility=sha(root.parent/"compatibility-proof.json"),part=part,states=states,cells=rows,
            control_plan=sha(root.parent/"h10/plan.json") if part=="future" else None,
            technical=sha(root.parent/"probe-proof.json") if part=="h12" else None,
            profile_sha=sha(root/"profile.json"),source_profile=sha(source/"approved-profile.json")))
@@ -421,6 +429,11 @@ def run(base,a):
     check(not subprocess.check_output(["git","-C",paths.ROOT,"status","--porcelain"]),"dirty checkout")
     device=a.device
     concurrent=hw.oft_active(RUNS,device)
+    if device["index"]==1:
+        egl_gate(base,device)
+        if (RUNS/"pi-k8-hlpe914v").exists() and not (base/"compatibility-proof.json").exists():
+            check(getattr(a,"recheck_h10",False),"first run import-h10 or explicitly request --recheck-h10")
+        check(not (a.retune_h10 and (base/"compatibility-import.json").exists()),"import uses frozen H10")
     binding=dict(device=device,retune=a.retune_h10)
     if (base/"allocation.json").exists():
         check(read(base/"allocation.json")==binding,"GPU or tuning mode changed; use a fresh D")
@@ -516,6 +529,7 @@ def main():
             for name in ("seconds","bytes","reserve"):q.add_argument("--"+name,type=int,required=True)
             q.add_argument("--gpu-index",type=int,choices=(0,1),required=True)
             q.add_argument("--gpu-uuid",required=True)
+            q.add_argument("--recheck-h10",action="store_true")
             q.add_argument("--retune-h10",action="store_true")
             q.add_argument("--parts",default="h10,h12,future")
             q.add_argument("--report",action="store_true")

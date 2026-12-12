@@ -95,6 +95,7 @@ class Isolation(unittest.TestCase):
             self.assertEqual(os.environ["MUJOCO_EGL_DEVICE_ID"],"1")
             with self.assertRaises(ValueError):display.bind([ct.c_void_p(99)])
         display.lib=Mock()
+        display.lib.eglGetError.return_value=0x3000
         display.cuda=dict(device=D,logical=0,driver_api=12060)
         display.display=lambda d,a,out:setattr(out._obj,"value",101) or 1
         renderer=display.current(Mock())

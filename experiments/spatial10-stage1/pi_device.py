@@ -1,6 +1,7 @@
 """Physical H100 allocation, independent of policy sampling and condition identity."""
 import ctypes as ct
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
@@ -104,14 +105,59 @@ def select(device,identities):
         if uid==device["uuid"] or bus==device["pci"]:
             check(uid in (None,device["uuid"]) and bus in (None,device["pci"]),"conflicting EGL identity")
             matches.append(index)
-    check(len(matches)==1,"EGL UUID/DRM PCI cannot uniquely identify target; no ordinal fallback")
+    check(len(matches)==1,"EGL UUID/DRM PCI/NV CUDA cannot uniquely identify target; no ordinal fallback")
     return matches[0]
 
 
+def log_egl(event,**data):
+    print(json.dumps(dict(egl_event=event,**data),sort_keys=True),flush=True)
+
+
+def nv_identity(handle,device,lib):
+    # EGL_CUDA_DEVICE_NV returns a CUdevice, not an EGL index or nvidia-smi index.
+    # Only query metadata on the single UUID-isolated visible device.
+    visible=ct.c_int(-1)
+    rc=lib.cuDeviceGet(ct.byref(visible),0)
+    log_egl("cuDeviceGet",logical=0,rc=rc,visible_handle=visible.value,egl_cuda_handle=handle)
+    check(rc==0 and handle==visible.value and handle>=0,"EGL CUDA handle outside visible allocation")
+    uid=ct.create_string_buffer(16)
+    bus=ct.create_string_buffer(32)
+    a=lib.cuDeviceGetUuid(uid,ct.c_int(handle))
+    b=lib.cuDeviceGetPCIBusId(bus,32,ct.c_int(handle))
+    log_egl("cuda_identity",uuid_rc=a,pci_rc=b,uuid_hex=uid.raw.hex(),pci=bus.value.decode())
+    check(a==b==0,"unresolved EGL CUDA handle")
+    identity=("GPU-"+str(uuid.UUID(bytes=uid.raw)),pci(bus.value.decode()))
+    check(identity==(device["uuid"],device["pci"]),"EGL CUDA device differs from allocation")
+    return identity
+
+
+def merge_identity(uid,bus,nv):
+    if nv is None:return uid,bus
+    check(uid in (None,nv[0]) and bus in (None,nv[1]),"conflicting EGL UUID/DRM/CUDA identities")
+    return nv
+
+
+def resolve(device,records,lib):
+    identities=[]
+    for row in records:
+        bus=None
+        for info in row["drm"]:
+            value=Path(info.get("sysfs","")).name
+            if ":" in value:
+                check(bus in (None,pci(value)),"ambiguous DRM device")
+                bus=pci(value)
+        attr=row.get("nv",{})
+        nv=nv_identity(attr["handle"],device,lib) if attr.get("ok") else None
+        identities.append(merge_identity(row.get("uuid"),bus,nv))
+    index=select(device,identities)
+    return index,identities[index]
+
+
 class Display:
-    """Use EXT device UUID or a DRM sysfs PCI link. Never initialize a candidate display."""
+    """Resolve EGL devices without initializing displays on any candidate."""
     def __init__(self,device):
         self.cuda=cuda(device)
+        log_egl("isolated_cuda",**self.cuda)
         self.lib=ct.CDLL("libEGL.so.1")
         self.lib.eglGetProcAddress.restype=ct.c_void_p
         def proc(name,result,*args):
@@ -124,30 +170,41 @@ class Display:
         self.display=proc("eglQueryDisplayAttribEXT",I,P,I,ct.POINTER(ct.c_ssize_t))
         devices=(P*64)()
         count=I()
-        check(query(64,devices,ct.byref(count)) and 0<count.value<64,"EGL enumeration")
-        identities=[]
-        for handle in devices[:count.value]:
-            extensions=(strings(handle,0x3055) or b"").split()
-            uid=bus=None
-            if b"EGL_EXT_device_persistent_id" in extensions:
+        ok=query(64,devices,ct.byref(count))
+        log_egl("eglQueryDevicesEXT",ok=ok,count=count.value,error=hex(self.lib.eglGetError()))
+        check(ok and 0<count.value<64,"EGL enumeration")
+        records=[]
+        for i,handle in enumerate(devices[:count.value]):
+            raw=strings(handle,0x3055)
+            extensions=(raw or b"").decode().split()
+            row=dict(index=i,extensions=extensions,extensions_error=hex(self.lib.eglGetError()),drm=[])
+            if "EGL_NV_device_cuda" in extensions:
+                attrib=proc("eglQueryDeviceAttribEXT",I,P,I,ct.POINTER(ct.c_ssize_t))
+                value=ct.c_ssize_t(-1)
+                ok=attrib(handle,0x323A,ct.byref(value))
+                row["nv"]=dict(ok=ok,handle=value.value,error=hex(self.lib.eglGetError()))
+            if "EGL_EXT_device_persistent_id" in extensions:
                 binary=proc("eglQueryDeviceBinaryEXT",I,P,I,I,P,ct.POINTER(I))
                 data=ct.create_string_buffer(16)
                 length=I()
-                if binary(handle,0x335C,16,data,ct.byref(length)) and length.value==16:
-                    uid="GPU-"+str(uuid.UUID(bytes=data.raw))
-            for ext,attr in ((b"EGL_EXT_device_drm",0x3233),(b"EGL_EXT_device_drm_render_node",0x3377)):
-                node=strings(handle,attr) if ext in extensions else None
+                ok=binary(handle,0x335C,16,data,ct.byref(length))
+                row["binary"]=dict(ok=ok,length=length.value,hex=data.raw.hex(),error=hex(self.lib.eglGetError()))
+                if ok and length.value==16:
+                    row["uuid"]="GPU-"+str(uuid.UUID(bytes=data.raw))
+            for ext,attr in (("EGL_EXT_device_drm",0x3233),("EGL_EXT_device_drm_render_node",0x3377)):
+                if ext not in extensions:continue
+                node=strings(handle,attr)
+                info=dict(attribute=hex(attr),node=node.decode() if node else None,error=hex(self.lib.eglGetError()))
                 if node:
                     link=Path("/sys/class/drm")/Path(node.decode()).name/"device"
-                    if link.exists():
-                        value=link.resolve().name
-                        if ":" in value:
-                            check(bus in (None,pci(value)),"ambiguous DRM device")
-                            bus=pci(value)
-            identities.append((uid,bus))
-        self.index=select(device,identities)
-        self.identity=identities[self.index]
+                    if link.exists():info["sysfs"]=str(link.resolve())
+                row["drm"].append(info)
+            records.append(row)
+            log_egl("device",**row)
+        self.index,self.identity=resolve(device,records,ct.CDLL("libcuda.so.1"))
         self.handle=devices[self.index]
+        self.record=records[self.index]
+        log_egl("selected",enumeration=self.index,identity=self.identity)
         # robosuite 1.4.1 checks ordinal membership in CUDA_VISIBLE_DEVICES at import.
         # Import with UUID isolation intact; its EGL factory reads the index at context creation.
         check("MUJOCO_EGL_DEVICE_ID" not in os.environ,"inherited EGL override")
@@ -161,16 +218,23 @@ class Display:
         indices=[i for i,d in enumerate(devices) if ct.cast(d,ct.c_void_p).value==self.handle]
         check(len(indices)==1,"selected EGL device missing or ambiguous in MuJoCo")
         self.index=indices[0]
+        log_egl("robosuite_binding",index=self.index)
         os.environ["MUJOCO_EGL_DEVICE_ID"]=str(self.index)
 
     def current(self,world):
         world.sim._render_context_offscreen.gl_ctx.make_current()
+        return self.current_context()
+
+    def current_context(self):
         self.lib.eglGetCurrentDisplay.restype=ct.c_void_p
         d=self.lib.eglGetCurrentDisplay()
         handle=ct.c_ssize_t()
-        check(d and self.display(d,0x322C,ct.byref(handle)) and handle.value==self.handle,
+        ok=self.display(d,0x322C,ct.byref(handle)) if d else 0
+        log_egl("eglQueryDisplayAttribEXT",ok=ok,matched=handle.value==self.handle,
+                error=hex(self.lib.eglGetError()))
+        check(d and ok and handle.value==self.handle,
               "active MuJoCo EGL display differs from approved device")
-        return dict(cuda=self.cuda,egl_index=self.index,uuid=self.identity[0],pci=self.identity[1],current=True)
+        return dict(cuda=self.cuda,egl_index=self.index,identification=getattr(self,"record",None),uuid=self.identity[0],pci=self.identity[1],current=True)
 
 
 def audit(device,renderer,model):

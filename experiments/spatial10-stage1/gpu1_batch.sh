@@ -12,13 +12,13 @@ unset MUJOCO_EGL_DEVICE_ID
 SHA=$(git rev-parse HEAD)
 case "${1:-}" in
     new)
-        "$SIM" -m unittest -q test_alignment_design test_pi_batch test_pi_device
+        "$SIM" -m unittest -q test_alignment_design test_pi_batch test_pi_device test_egl_nv
         D=$("$SIM" pi_batch.py new)
         printf '%s\n' "$SHA" > "$D/gpu1-revision"
         printf 'D=%q\n' "$D"
         exec "$SIM" pi_batch.py preflight "$D"
         ;;
-    run|status|stop|resume|report|preflight) op=$1; shift ;;
+    identify|render|import-h10|run|status|stop|resume|report|preflight) op=$1; shift ;;
     *) echo 'usage: bash gpu1_batch.sh new | {preflight,status,run,stop,resume,report} [D] [--parts h10,h12,future] [--retune-h10]' >&2; exit 2 ;;
 esac
 if [[ $# -gt 0 && $1 != --* ]]; then
@@ -39,6 +39,8 @@ fi
 [[ $(cat "$D/gpu1-revision") == "$SHA" && $(realpath "$D") == "$BASE"/h100-runs/pi-k8-* ]]
 echo "D=$D SHA=$SHA"
 case "$op" in
+    identify|render) exec "$SIM" egl_check.py "$op" "$D" ;;
+    import-h10) exec "$SIM" import_h10.py "$D" ;;
     stop) touch "$D/STOP"; exit ;;
     status|report|preflight) exec "$SIM" pi_batch.py "$op" "$D" ;;
 esac
@@ -46,7 +48,7 @@ args=()
 while (( $# )); do
     case "$1" in
         --parts) args+=("$1" "${2:?parts}"); shift 2 ;;
-        --retune-h10) args+=("$1"); shift ;;
+        --retune-h10|--recheck-h10) args+=("$1"); shift ;;
         *) echo "Unexpected argument: $1" >&2; exit 2 ;;
     esac
 done

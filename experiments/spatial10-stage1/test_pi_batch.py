@@ -160,7 +160,7 @@ class Batch(unittest.TestCase):
                 else:
                     self.assertEqual(read(root/"study.json"),study_scope(root))
                     output(root/"finished.json",{})
-            with patch.object(b,"RUNS",base),patch.object(b,"probe"),patch.object(b,"media"),patch.object(b,"inspect"),patch.object(b,"validate_pi"),patch.object(
+            with patch.object(b,"RUNS",base),patch.object(b,"egl_gate"),patch.object(b,"probe"),patch.object(b,"media"),patch.object(b,"inspect"),patch.object(b,"validate_pi"),patch.object(
                 b,"validate",return_value=(dict(allocation=device,part="h10",states={},cells=[{}]),dict(sim_python=sys.executable,models={"pi05":{}}))),patch.object(
                 b,"initial_states",return_value={}),patch.object(b,"supervise",side_effect=launch),patch.object(
                 b,"restore",return_value={"a":1}),patch("builtins.input",return_value="yes"),patch("signal.signal"),patch("builtins.print"):
