@@ -99,3 +99,53 @@ class Isolation(unittest.TestCase):
         with self.assertRaises(ValueError):hw.audit(D,dict(renderer,uuid=hw.UUID),model)
         display.handle=102
         with self.assertRaises(ValueError):display.current(Mock())
+
+    def test_archived_h10_and_tuning(self):
+        import json
+        import numpy as np
+        import pi_horizon_probe as probe
+        def simulate(cmd,env,uid,out,*args,device):
+            self.assertEqual(uid,UID)
+            self.assertEqual(env["CUDA_VISIBLE_DEVICES"],UID)
+            self.assertEqual(device,D)
+            h,attempt=cmd[-3],cmd[-1]
+            if attempt=="0":
+                self.assertNotIn("load_autotune",env["XLA_FLAGS"])
+                (out/f"h{h}.pbtxt").write_text("new")
+            else:
+                self.assertIn("require_complete_aot",env["XLA_FLAGS"])
+                np.save(out/f"h{h}-{attempt}.npy",np.ones((int(h),7)))
+                output(out/f"h{h}-{attempt}.json",dict(weights="mock"))
+        with TemporaryDirectory() as folder,patch.object(hw,"discover",return_value=D),patch.object(
+                probe,"validate_pi"),patch("smoke.inspect"),patch("smoke.supervise",side_effect=simulate):
+            root=Path(folder)
+            source=root/"old.pbtxt"
+            source.write_text("old")
+            flags=f"--xla_gpu_load_autotune_results_from={source} --xla_gpu_require_complete_aot_autotune_results"
+            output(root/"profile",dict(models=dict(pi05=dict(python="mock",upstream="mock",
+                runtime_env=dict(XLA_FLAGS=flags),runtime_assets=dict(autotuning=dict(path=str(source)))))))
+            for name in ("configuration","wire"):output(root/name,{})
+            spec=dict(allocation=D,gpu_uuid=UID,seconds=1000,reserve_bytes=0,budget_bytes=10000)
+            for name,h,tune,mismatch in (("compatibility",10,False,False),("bad",10,False,True),
+                    ("retune",10,True,False),("tuning",12,True,False),("probe",12,False,False)):
+                conf=dict(spec)
+                keys=["profile","configuration","wire"]
+                if h==10:
+                    conf["reference_seed"]=7
+                    np.savez(root/"reference.npz",**{"native/actions":np.ones((10,7))+mismatch})
+                    conf["reference"]=str(root/"reference.npz")
+                    conf["reference_sha256"]=sha(conf["reference"])
+                elif not tune:
+                    conf["h12_autotune"]=str(root/"tuning/h12.pbtxt")
+                    conf["h12_autotune_sha256"]=sha(conf["h12_autotune"])
+                for key in keys:
+                    conf[key]=str(root/key)
+                    conf[key+"_sha256"]=sha(root/key)
+                path=root/(name+".json")
+                output(path,conf)
+                with patch("sys.argv",["probe",str(path),str(root/name),"--approved-sha",sha(path),*(["--tune"] if tune else [])]):
+                    if mismatch:
+                        with self.assertRaisesRegex(ValueError,"fixed observation mismatch"):probe.main()
+                    else:probe.main()
+                self.assertEqual(source.read_text(),"old")
+            self.assertTrue(json.loads((root/"compatibility/result.json").read_text())["reference_equal"])

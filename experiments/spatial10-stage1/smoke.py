@@ -1,4 +1,4 @@
-"""Capacity inspection and supervised, explicitly authorized GPU0 Smoke only."""
+"""Capacity inspection and supervised, explicitly authorized single-GPU workers."""
 import argparse
 import os
 import shutil

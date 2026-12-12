@@ -65,6 +65,11 @@ def validate(root):
               any(x in ("--xla_gpu_require_complete_aot_autotune_results","--xla_gpu_require_complete_aot_autotune_results=true",
                         "--xla_gpu_require_complete_aot_autotune_results=1") for x in flags),"H12 strict reuse")
         check(tune=={k:manifest[k] for k in tune} and sha(tune["path"])==tune["sha256"],"H12 autotuning mismatch")
+    if p["part"]!="h12" and read(root.parent/"allocation.json")["retune"]:
+        tune=c["runtime_assets"]["autotuning"]
+        m=read(root.parent/"h10-tuning/manifest.json")
+        check(m["allocation"]==p["allocation"] and tune=={k:m[k] for k in ("path","bytes","sha256")}
+              and sha(tune["path"])==tune["sha256"],"H10 dedicated autotuning")
     check(p["cells"]==selected(p["part"],p["states"],c["contract_sha256"]),"canonical plan")
     return p,profile
 
@@ -177,7 +182,7 @@ def worker(root,end):
     from runtime import server
     from episode import episode
     from runtime import equivalent
-    check(os.environ.get("SPATIAL10_SUPERVISED")==str(os.getpgrp()) ,"GPU supervisor")
+    check(os.environ.get("SPATIAL10_SUPERVISED")==str(os.getpgrp()),"GPU supervisor")
     lease_watch(end+10)
     p,profile=approved(root)
     c=profile["models"][PI]
@@ -367,7 +372,7 @@ def probe(base,end,a,*,reference=False):
         if not spec.exists():output(spec,options)
         check(options["seconds"]>90 and options["budget_bytes"]>0,"lease exhausted")
         approval(base/(stage+"-approval.json"),dict(stage=stage,spec=sha(spec),scope=read(spec),decision="yes"))
-        check(read(spec)["seconds"]<=end-time.time() and read(spec)["budget_bytes"]<=a.bytes,"probe lease")
+        check(read(spec)==options and end-time.time()>90 and read(spec)["budget_bytes"]<=a.bytes,"probe lease")
         if (base/"STOP").exists():raise SystemExit("STOP requested")
         subprocess.run([sys.executable,HERE.with_name("pi_horizon_probe.py"),spec,target,
                         "--approved-sha",sha(spec),*(["--tune"] if tune else [])],check=True)
@@ -393,6 +398,7 @@ def status(base):
               last_start=current,condition_complete=counts[key] if current else 0,
               invalid=sum(e["event"]=="invalid" for e in log),recent_s=avg,
               extrapolated_s=avg*(total-n) if avg else None,finished=(root/"finished.json").exists())))
+    if (base/"allocation.json").exists():print("allocation",read(base/"allocation.json"))
     print("storage bytes",disk_bytes(base))
     for src in [RUNS/"time-alignment-QGjp5pUM/study",*RUNS.glob("time-alignment-future-*/study")]:
         if (src/"review.json").exists():
@@ -484,8 +490,10 @@ def run(base,a):
         if hw.oft_active(RUNS,device):
             print("Report deferred until OFT finishes")
         else:
-            from pi_report import report
-            report(base)
+            with (RUNS/f".pi-k8-{1-device['index']}.lock").open("a") as other:
+                fcntl.flock(other,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                from pi_report import report
+                report(base)
     check(not blocked,"incomplete H12 technical gate")
 
 

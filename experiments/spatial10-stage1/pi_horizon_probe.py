@@ -12,7 +12,6 @@ import paths
 from batch import check, output
 from inventory import read,sha
 from local_runtime import model_environment,offline_worker,pi_v4_audit
-from oft_preflight import UUID
 import pi_device
 from priority_plan import validate_pi
 
@@ -111,7 +110,7 @@ def main():
             env["XLA_FLAGS"]=shlex.join(flags+["--xla_gpu_dump_autotune_results_to="+str(target)])
             supervise([c["python"],Path(__file__).resolve(),a.spec.resolve(),out,"--worker",str(h),"--attempt","0"],
                       env,device["uuid"],out,s["reserve_bytes"],deadline-monotonic()-15,s["budget_bytes"],device=device)
-            check(target.is_file() and target.stat().st_size>0,"XLA did not produce H12 tuning data")
+            check(target.is_file() and target.stat().st_size>0,"XLA did not produce tuning data")
             output(out/"manifest.json",dict(allocation=device,path=str(target),sha256=sha(target),bytes=target.stat().st_size,spec=sha(a.spec),supervised_s=monotonic()-started))
             return
         if h==12:
