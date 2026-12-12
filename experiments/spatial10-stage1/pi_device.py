@@ -151,7 +151,16 @@ class Display:
         # robosuite 1.4.1 checks ordinal membership in CUDA_VISIBLE_DEVICES at import.
         # Import with UUID isolation intact; its EGL factory reads the index at context creation.
         check("MUJOCO_EGL_DEVICE_ID" not in os.environ,"inherited EGL override")
-        import robosuite.utils.binding_utils
+        from robosuite.utils import binding_utils
+        from robosuite.renderers.context import egl_context
+        check(binding_utils.GLContext is egl_context.EGLGLContext and egl_context.EGL_DISPLAY is None,
+              "expected uninitialized robosuite EGL renderer")
+        self.bind(egl_context.EGL.eglQueryDevicesEXT())
+
+    def bind(self,devices):
+        indices=[i for i,d in enumerate(devices) if ct.cast(d,ct.c_void_p).value==self.handle]
+        check(len(indices)==1,"selected EGL device missing or ambiguous in MuJoCo")
+        self.index=indices[0]
         os.environ["MUJOCO_EGL_DEVICE_ID"]=str(self.index)
 
     def current(self,world):
