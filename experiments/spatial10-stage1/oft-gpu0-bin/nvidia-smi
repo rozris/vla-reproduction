@@ -9,4 +9,4 @@ case "$1" in
     *) exit 2 ;;
 esac
 [ "$#" = 2 ] && [ "$2" = "--format=csv,noheader,nounits" ] || exit 2
-exec "${OFT_NVIDIA_SMI:?}" -i 0 "$@"
+exec "${OFT_NVIDIA_SMI:?}" -i "${UNIFIED_OFT_INDEX:-0}" "$@"

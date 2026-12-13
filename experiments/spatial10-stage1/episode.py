@@ -54,6 +54,9 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
         k=8
         h=config.get("generation_horizon",10)
         if h not in (10,12):raise ValueError("pi05 horizon")
+    if model in ("cosmos_policy","gr00t_n16") and config.get("alignment_k8") and phase!="official-sync":
+        if h!=16:raise ValueError("native H16 required")
+        k=8
     suite=benchmark.get_benchmark_dict()["libero_spatial"]()
     item=suite.get_task(task);initial=suite.get_task_init_states(task)[trial]
     cond=dict(**CLOCK,model=model,policy=policy,H=h,K=k,p=p,L=(k*p+99)//100,delta_pct=delta_pct,task=task,trial=trial)
@@ -73,7 +76,7 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
             world,shadow=worlds(env,item,initial)
         else:
             world=Physics(env)
-        timed=model=="pi05" and k==8
+        timed=k==8
         times={}
         def measure(key,fn):
             def wrapped(*args,**kw):
@@ -128,8 +131,8 @@ def episode(root,ch,instance,config,task,p,phase,extra=False,interrupt=False,*,t
             def record(kind,row):
                 row={k:(v.tolist() if isinstance(v,np.ndarray) else v) for k,v in row.items()
                      if k not in ("observation","canonical")}
-                if kind=="action_begin" and policy=="align12":
-                    offset=4 if row["rid"]>1 else 0
+                if kind=="action_begin" and (policy=="align12" or (h==16 and k==8)):
+                    offset=4 if policy=="align12" and row["rid"]>1 else 0
                     row["generated_index"]=row["index"]+offset
                     row["error_ms"]-=offset*50
                 print(json.dumps(dict(kind=kind,**row),allow_nan=False),file=log,flush=True)

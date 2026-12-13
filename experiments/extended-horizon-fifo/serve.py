@@ -60,7 +60,15 @@ def main():
         p.error("server arguments differ from plan")
     require_gpu_authorization(args.gpu_authorized)
     if os.environ.get("CUDA_VISIBLE_DEVICES") != "0":
-        p.error("Phase A requires allocated GPU0")
+        # Only the supervised unified worker can opt into UUID isolation.
+        if not os.environ.get("UNIFIED_OFT_DEVICE"):
+            p.error("Phase A requires allocated GPU0")
+        import json as _json
+        sys.path.append(str(ROOT/"experiments/spatial10-stage1"))
+        from pi_device import cuda
+        if os.environ.get("SPATIAL10_SUPERVISED")!=str(os.getpgrp()):
+            p.error("unified supervisor required")
+        cuda(_json.loads(os.environ["UNIFIED_OFT_DEVICE"]))
     if args.corpus:
         from launch import idle, port_open
         sys.path.append(str(ROOT / "experiments/h100-4patterns"))

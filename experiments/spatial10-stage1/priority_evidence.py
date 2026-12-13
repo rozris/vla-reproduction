@@ -17,7 +17,7 @@ def family(c):
     return "future" if c["policy"] in ("oracle","gain_mismatch") else "h12" if c["H"]==12 else "h8"
 
 
-def inspect_oft(ep,row,smoke,legacy=False):
+def inspect_oft(ep,row,smoke,legacy=False,*,revision=None):
     c=row["conditions"];cfg=read(ep/"configuration.json");f=family(c)
     future=f=="future"
     md=cfg["policy_metadata"];ref=read(smoke/"a1"/f"h{c['H']}"/"policy_metadata.json")
@@ -43,7 +43,7 @@ def inspect_oft(ep,row,smoke,legacy=False):
         from oft_preflight import validate_plan
         plan=read(ep.parent.parent/"plan.json")
         validate_plan(plan,f,c["policy"],c["p"],c["delta_pct"]/100,study=True)
-        check(plan.get("git_commit",plan.get("git_sha"))==read(smoke/"approved-profile.json")["code_commit"],"Study evaluator revision")
+        check(plan.get("git_commit",plan.get("git_sha"))==(revision or read(smoke/"approved-profile.json")["code_commit"]),"Study evaluator revision")
         if future:
             check(all(cfg.get(k)==v for k,v in plan.items()),"future episode/plan mismatch")
         startup=read(ep.parent/"model/policy_metadata.json")
@@ -95,7 +95,7 @@ def audit_new(ep,row,review,controls):
               and cfg["contracts"]==m["contracts"],"pi reviewed runtime")
         pins=dict(a["artifacts"]);pins[str(ep/"audit.json")]=sha(ep/"audit.json")
     else:
-        inspect_oft(ep,row,Path(review["oft"]))
+        inspect_oft(ep,row,Path(review["oft"]),revision=review.get("unified_revision"))
         if c["policy"]=="oracle":
             from bridge import records
             from evidence import compare_trials

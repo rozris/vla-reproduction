@@ -81,7 +81,12 @@ def verify_episode(ep,conditions,phase):
     policy=conditions["policy"]
     h,k,p=conditions["H"],conditions["K"],conditions["p"]
     alignment=cfg["model"]=="pi05" and k==8
-    if alignment:
+    native=cfg["model"] in ("cosmos_policy","gr00t_n16") and k==8
+    if native:
+        require(h==16 and p in (0,10,25,50) and conditions["L"]==(8*p+99)//100 and
+                (policy=="fifo" or (policy=="align12" and p==50) or (policy in ("oracle","gain_mismatch") and p>0))
+                and conditions["delta_pct"] in ((-25,-10,10,25) if policy=="gain_mismatch" else (0,)),"native K8")
+    elif alignment:
         require(h in (10,12) and p in (0,10,25,50) and conditions["L"]==(8*p+99)//100,"alignment contract")
         require((policy=="fifo" and (h==10 or p in (0,50))) or
                 (policy=="align12" and h==12 and p==50) or
@@ -102,9 +107,19 @@ def verify_episode(ep,conditions,phase):
             "runtime handshake")
     if cfg.get("allocation"):
         from pi_device import audit
-        audit(cfg["allocation"],cfg["renderer"],hello["gpu_proof"])
+        def verify_gpu(renderer):
+            proof=hello["gpu_proof"]
+            if cfg["model"]=="pi05":
+                return audit(cfg["allocation"],renderer,proof)
+            from pi_device import select
+            require(proof["device"]==renderer["cuda"]["device"]==cfg["allocation"] and
+                    proof["torch_device"]==proof["logical"]==renderer["cuda"]["logical"]==0 and
+                    proof["driver_api"]==renderer["cuda"]["driver_api"] and renderer["current"] is True and
+                    renderer["egl_index"]>=0 and proof["torch_version"],"torch GPU evidence")
+            select(cfg["allocation"],[(renderer["uuid"],renderer["pci"])])
+        verify_gpu(cfg["renderer"])
         if policy in ("oracle","gain_mismatch"):
-            audit(cfg["allocation"],cfg["shadow_renderer"],hello["gpu_proof"])
+            verify_gpu(cfg["shadow_renderer"])
     require(hello["contracts"]=={k:sha(Path(path)) for k,path in cfg["contracts"].items()},"runtime contracts")
     for key, filename in [("immutable_checkpoint_contract_sha256","checkpoint"),("sampling_config_sha256","sampling")]:
         require(sha(Path(cfg["contracts"][filename]))==group[key],"model contract "+key)
@@ -114,7 +129,7 @@ def verify_episode(ep,conditions,phase):
         contract=read(cfg["contracts"]["sampling"])
         sampling_contract(contract)
         require((conditions["H"],conditions["K"])==
-                (contract["policy_output_horizon"],contract["execution_chunk_size"]), "GR00T H/K")
+                (contract["policy_output_horizon"],8 if native else contract["execution_chunk_size"]), "GR00T H/K")
     import local_runtime as local
     require(hello["runtime_assets_digest"]==digest(cfg.get("runtime_assets",{})),"runtime assets")
     if cfg.get("runtime_assets") or phase=="study":
@@ -123,18 +138,7 @@ def verify_episode(ep,conditions,phase):
             require(hello.get("pi_v4")==dict(jax_enable_compilation_cache=False,ptxas=str(local.pi_v4_paths(cfg)))
                     and hello["pi_v4"]["jax_enable_compilation_cache"] is False,"effective pi05 v4 runtime")
         if cfg["model"] in ("pi05","cosmos_policy","gr00t_n16"):local.validate(cfg)
-    if policy in ("oracle","gain_mismatch"):
-        from pi_alignment import verify_future
-        return verify_future(ep,cfg,request)
-    result=read(ep/"terminal.json")
-    import json
-    events=[json.loads(line) for line in (ep/"events.jsonl").read_text().splitlines()]
-    n=result["n"]; k=conditions["K"]; lead=(k*conditions["p"]+99)//100
-    require(1<=n<=220 and result["reason"]==("success" if result["success"] else "policy_budget")
-            and (result["success"] or n==220),"terminal")
-    captures=[0]+list(range(k-lead,n,k))
-    logs=[]; chunks=[]
-    for seq in range(1,3+len(captures)):
+    def checked_request(ep,seq,cfg):
         meta,chunk=request(ep,seq,cfg)
         if cfg["model"]=="cosmos_policy" and (cfg.get("runtime_assets") or phase=="study"):
             record=read(ep/f"cosmos-{seq:05d}.json")
@@ -149,11 +153,25 @@ def verify_episode(ep,conditions,phase):
         if cfg["model"]=="gr00t_n16":
             from gr00t_contract import audit_request
             audit_request(ep,seq)
+        return meta,chunk
+    if cfg["model"]=="cosmos_policy":
+        require(cfg["initial_rng"]==digest(dict(seed=7,randomize_seed=False)),"Cosmos initial RNG")
+    if policy in ("oracle","gain_mismatch"):
+        from pi_alignment import verify_future
+        return verify_future(ep,cfg,checked_request)
+    result=read(ep/"terminal.json")
+    import json
+    events=[json.loads(line) for line in (ep/"events.jsonl").read_text().splitlines()]
+    n=result["n"]; k=conditions["K"]; lead=(k*conditions["p"]+99)//100
+    require(1<=n<=220 and result["reason"]==("success" if result["success"] else "policy_budget")
+            and (result["success"] or n==220),"terminal")
+    captures=[0]+list(range(k-lead,n,k))
+    logs=[]; chunks=[]
+    for seq in range(1,3+len(captures)):
+        meta,chunk=checked_request(ep,seq,cfg)
         logs.append(meta)
         if seq>2: chunks.append(chunk)
     validate_trace(logs,conditions["sampling"],cfg["initial_rng"])
-    if cfg["model"]=="cosmos_policy":
-        require(cfg["initial_rng"]==digest(dict(seed=7,randomize_seed=False)),"Cosmos initial RNG")
     require(result["requests"]==len(captures),"request count")
     require(len(list((ep/"model").glob("*.json")))==len(logs),"unaccounted model record")
     expected=[]
@@ -178,7 +196,7 @@ def verify_episode(ep,conditions,phase):
         rid,idx=divmod(i,k)
         require((a["n"],a["rid"],a["index"],b["n"],b["ticks"])==(i,rid+1,idx,i+1,25),"action boundary")
         generated=idx+(4 if policy=="align12" and rid else 0)
-        if policy=="align12":require(a["generated_index"]==generated,"ALIGN12 generated row")
+        if native or policy=="align12":require(a["generated_index"]==generated,"ALIGN12 generated row")
         require(a["source_age_ms"]==(i-captures[rid])*50 and a["error_ms"]==(i-captures[rid]-generated)*50,"observation age")
         identical(a["action"],chunks[rid][generated],"applied action")
         require(a["state"]==prev and b["success"]==(i+1==n and result["success"]),"state/terminal")

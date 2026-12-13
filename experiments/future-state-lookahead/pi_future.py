@@ -5,11 +5,12 @@ import numpy as np
 from engine import evaluate
 
 
-def rollout(main,shadow,infer,root,*,predictor,p,delta,budget=220):
+def rollout(main,shadow,infer,root,*,predictor,p,delta,budget=220,horizon=10):
     """infer(obs) returns the official native, canonical, wall RTT and request record."""
     if predictor not in ("oracle","gain_mismatch"):
         raise ValueError("expected registered future predictor")
-    full=Path(root)/"generated-h10"
+    if horizon not in (10,16):raise ValueError("unexpected native H")
+    full=Path(root)/f"generated-h{horizon}"
     full.mkdir()
     ordinal=0
     def request(obs):
@@ -17,10 +18,10 @@ def rollout(main,shadow,infer,root,*,predictor,p,delta,budget=220):
         native,canonical,rtt,wire=infer(obs)
         raw=np.asarray(native)
         action=np.asarray(canonical)
-        if (raw.shape!=(10,7) or raw.dtype!=action.dtype or raw.shape!=action.shape
+        if (raw.shape!=(horizon,7) or raw.dtype!=action.dtype or raw.shape!=action.shape
                 or not np.issubdtype(raw.dtype,np.floating) or not np.isfinite(raw).all()
                 or raw.tobytes()!=action.tobytes()):
-            raise ValueError("expected finite unmodified official pi05 H10 actions")
+            raise ValueError("expected finite unmodified canonical H actions")
         ordinal+=1
         with (full/f"{ordinal:05}.npy").open("xb") as f:
             np.save(f,raw,allow_pickle=False)

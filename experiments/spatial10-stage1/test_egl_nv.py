@@ -100,7 +100,18 @@ class EGLTests(unittest.TestCase):
             probe.assert_not_called()
 
     def test_import(self):
-        transfer.compatible()
+        # This branch changes model and evaluation code, so the narrow EGL waiver must fail.
+        import subprocess
+        import paths
+        with self.assertRaisesRegex(ValueError,"outside EGL"):
+            transfer.compatible()
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout=Path(tmp)/"audit"
+            subprocess.run(["git","clone","--quiet","--shared","--no-checkout",paths.ROOT,checkout],check=True)
+            subprocess.run(["git","-C",checkout,"checkout","--quiet","--detach",
+                            "a0387f1cd660dff8851db3e9a9e01cd289d922fe"],check=True)
+            with patch.object(paths,"ROOT",checkout),patch.object(paths,"HERE",checkout/"experiments/spatial10-stage1"):
+                validated=transfer.compatible()
         with tempfile.TemporaryDirectory() as tmp:
             runs=Path(tmp)
             src=runs/"pi-k8-hlpe914v"
@@ -146,7 +157,7 @@ class EGLTests(unittest.TestCase):
                    profile_sha=sha(root/"profile.json"),source_profile=sha(profile),states={},cells=["fixture"]))
             pin=sha(plan)
             output(root/"approval.json",dict(plan=pin,decision="yes"))
-            with patch.object(transfer,"PIN",pin),patch.object(transfer,"gate",return_value="render"),patch(
+            with patch.object(transfer,"compatible",return_value=validated),patch.object(transfer,"PIN",pin),patch.object(transfer,"gate",return_value="render"),patch(
                 "priority_plan.validate_pi"),patch("smoke.inspect"),patch("local_runtime.pi_v4_paths",return_value="/mock"),patch(
                 "verify.request",return_value=({"before":"start"},None)),patch("pi_batch.selected",return_value=["fixture"]):
                 transfer.main(dest)

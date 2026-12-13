@@ -31,7 +31,7 @@ def fixed_probe(profile,home):
                             cell_id=digest(cond),attempt_id=uuid.uuid4().hex,server_instance=instance)
                 config.update(rpc(ch,command="begin",episode=str(ep),config=config))
                 output(ep/"configuration.json",config)
-                with np.load(item["sent-00001.npz"],allow_pickle=False) as z:obs=dict(z)
+                with np.load(item["sent-00001.npz"]["path"],allow_pickle=False) as z:obs=dict(z)
                 for seq in range(1,4):
                     name=f"{seq:05d}"
                     save(ep/f"sent-{name}.npz",obs)

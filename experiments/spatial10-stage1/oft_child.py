@@ -49,6 +49,19 @@ if a.op=="plan":
 else:
     cfg=json.loads((a.run/"plan.json").read_text())
     md=a.folder.parent/"model"
+    import os
+    renderers=[]
+    if a.op=="episode" and "UNIFIED_OFT_DEVICE" in os.environ:
+        import pi_device
+        pi_device.activate(json.loads(os.environ["UNIFIED_OFT_DEVICE"]))
+        from robosuite.renderers.context.egl_context import EGLGLContext
+        original=EGLGLContext.make_current
+        def verified(self):
+            result=original(self)
+            if not any(obj is self for obj,_ in renderers):
+                renderers.append((self,pi_device.active_display.current_context()))
+            return result
+        EGLGLContext.make_current=verified
     if a.family=="future":
         import episode as worker
     else:
@@ -77,3 +90,8 @@ else:
                              fixed_ms=None,server=md,url="ws://127.0.0.1:8765",policy=a.policy)
         a.folder.mkdir()
         worker.main(args)
+
+    if "UNIFIED_OFT_DEVICE" in os.environ:
+        if len(renderers)<(2 if a.family=="future" else 1):raise ValueError("missing EGL proof")
+        with (a.folder/"unified-renderers.json").open("x") as stream:
+            json.dump([v for _,v in renderers],stream)

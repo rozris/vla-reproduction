@@ -37,7 +37,7 @@ def forecast(ep,main,shadow,predict,c):
         start=time.perf_counter()
         actions=predict(obs,seq)
         return actions,actions.copy(),time.perf_counter()-start,f"{seq:05d}.npz"
-    result=rollout(main,shadow,infer,folder,predictor=c["policy"],p=c["p"],delta=c["delta_pct"]/100)
+    result=rollout(main,shadow,infer,folder,predictor=c["policy"],p=c["p"],delta=c["delta_pct"]/100,horizon=c["H"])
     output(ep/"terminal.json",result)
     return result
 
@@ -58,7 +58,7 @@ def verify_future(ep,cfg,request):
         logs.append(meta)
         with np.load(ep/wire,allow_pickle=False) as rx:
             for k in OBS:identical(observation[k],rx[k],k)
-        identical(full,np.load(folder/f"generated-h10/{i:05d}.npy",allow_pickle=False),"H10")
+        identical(full,np.load(folder/f"generated-h{c['H']}/{i:05d}.npy",allow_pickle=False),"full generated actions")
         for key in ("raw","canonical"):identical(full[:8],chunk[key],key)
     proof=module.audit(folder,pi_receiver=receiver)
     validate_trace(logs,c["sampling"],cfg["initial_rng"])

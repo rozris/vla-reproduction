@@ -61,6 +61,10 @@ def run(config, fd, *, local_t5=None):
     else:
         backend=create_backend(args)
     pi_runtime={}
+    if model in ("cosmos_policy","gr00t_n16") and config.get("allocation"):
+        import torch
+        require(torch.cuda.device_count()==1 and torch.cuda.current_device()==0,"torch allocation")
+        pi_runtime["gpu_proof"]=dict(cuda(config["allocation"]),torch_device=0,torch_version=str(torch.__version__))
     if model=="pi05" and config.get("priority_pi"):
         import jax
         from flax import nnx
