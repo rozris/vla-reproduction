@@ -24,13 +24,15 @@ def compatible():
     check(not git("status","--porcelain"),"dirty checkout")
     git("merge-base","--is-ancestor",REV,"HEAD")
     prefix="experiments/spatial10-stage1/"
-    allowed={"PI_BATCH_JA.md","gpu1_batch.sh","egl_check.py","import_h10.py","pi_device.py","pi_batch.py",
+    allowed={"unattended.py","test_unattended.py","PI_BATCH_JA.md","gpu1_batch.sh","egl_check.py","import_h10.py","pi_device.py","pi_batch.py",
              "test_pi_batch.py","test_pi_device.py","test_egl_nv.py"}
     changed=git("diff","--name-only",REV,"HEAD").splitlines()
     check(set(changed)<={prefix+k for k in allowed},"changes outside EGL and import scope")
     for file,names in (("pi_device.py",("cuda","jax_proof","environment","discover")),
                        ("pi_batch.py",("probe","selected","inspect_episode"))):
         def functions(text):
+            # Only H12 authorization dispatch differs. Reference inference stays on the original path.
+            text=text.replace('(approval if reference else getattr(a,"approve_probe",approval))(', 'approval(')
             return {f.name:ast.dump(f) for f in ast.parse(text).body if isinstance(f,ast.FunctionDef) and f.name in names}
         expected=functions(git("show",REV+":"+prefix+file))
         check(len(expected)==len(names) and functions((paths.HERE/file).read_text())==expected,"probe dependency changed")
@@ -122,18 +124,22 @@ def main(base):
     check(base!=source and (base/"gpu1-revision").read_text().strip()==code()["commit"],"use new worktree/run")
     with (base/"runner.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        device=read(source/"allocation.json")["device"]
-        render=gate(base,device)
-        pins,record=audit(source,device)
-        record["egl"]=render
-        target=base/"compatibility-import.json"
-        if not target.exists():output(target,record)
-        check(read(target)==record,"conflicting import")
-        pins[str(target)]=sha(target)
-        dest=base/"compatibility-proof.json"
-        if not dest.exists():output(dest,pins)
-        check(read(dest)==pins,"conflicting compatibility proof")
-        print("Revalidated archived H10; no trials or approvals transferred",sha(dest))
+        import_locked(base,source)
+
+
+def import_locked(base,source):
+    device=read(source/"allocation.json")["device"]
+    render=gate(base,device)
+    pins,record=audit(source,device)
+    record["egl"]=render
+    target=base/"compatibility-import.json"
+    if not target.exists():output(target,record)
+    check(read(target)==record,"conflicting import")
+    pins[str(target)]=sha(target)
+    dest=base/"compatibility-proof.json"
+    if not dest.exists():output(dest,pins)
+    check(read(dest)==pins,"conflicting compatibility proof")
+    print("Revalidated archived H10; no trials or approvals transferred",sha(dest))
 
 
 if __name__=="__main__":main(Path(sys.argv[1]))

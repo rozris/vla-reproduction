@@ -12,14 +12,14 @@ unset MUJOCO_EGL_DEVICE_ID
 SHA=$(git rev-parse HEAD)
 case "${1:-}" in
     new)
-        "$SIM" -m unittest -q test_alignment_design test_pi_batch test_pi_device test_egl_nv
+        "$SIM" -m unittest -q test_alignment_design test_pi_batch test_pi_device test_egl_nv test_unattended
         D=$("$SIM" pi_batch.py new)
         printf '%s\n' "$SHA" > "$D/gpu1-revision"
         printf 'D=%q\n' "$D"
         exec "$SIM" pi_batch.py preflight "$D"
         ;;
-    identify|render|import-h10|run|status|stop|resume|report|preflight) op=$1; shift ;;
-    *) echo 'usage: bash gpu1_batch.sh new | {preflight,status,run,stop,resume,report} [D] [--parts h10,h12,future] [--retune-h10]' >&2; exit 2 ;;
+    identify|render|import-h10|auto|resume-auto|run|status|stop|resume|report|preflight) op=$1; shift ;;
+    *) echo 'usage: bash gpu1_batch.sh new | {preflight,status,auto,resume-auto,run,stop,resume,report} [D] [--parts h10,h12,future] [--retune-h10]' >&2; exit 2 ;;
 esac
 if [[ $# -gt 0 && $1 != --* ]]; then
     D=$1
@@ -47,17 +47,22 @@ esac
 args=()
 while (( $# )); do
     case "$1" in
+        --deadline|--bytes|--reserve) args+=("$1" "${2:?value}"); shift 2 ;;
         --parts) args+=("$1" "${2:?parts}"); shift 2 ;;
         --retune-h10|--recheck-h10) args+=("$1"); shift ;;
         *) echo "Unexpected argument: $1" >&2; exit 2 ;;
     esac
 done
-if [[ "$op" == resume && -f "$D/STOP" ]]; then
+if [[ ( "$op" == resume || "$op" == resume-auto ) && -f "$D/STOP" ]]; then
     ( flock -n 9 || exit 1; mv -n "$D/STOP" "$D/STOP.$(date +%s%N)" ) 9>>"$D/runner.lock"
 fi
 [[ ! -e "$D/STOP" ]] || { echo 'STOP set; use resume after shutdown'; exit 1; }
 GPU_UUID=$(nvidia-smi -i 1 --query-gpu=uuid --format=csv,noheader,nounits)
 printf 'Physical GPU1 %s\n' "$GPU_UUID"
+if [[ "$op" == auto || "$op" == resume-auto ]]; then
+    if [[ "$op" == resume-auto ]]; then test -f "$D/unattended.json"; fi
+    exec "$SIM" pi_batch.py run "$D" --unattended --gpu-index 1 --gpu-uuid "$GPU_UUID" "${args[@]}"
+fi
 read -rp 'Approved seconds remaining (allow shutdown margin): ' SEC
 read -rp 'Approved total run bytes: ' CAP
 read -rp 'Minimum free bytes: ' FREE

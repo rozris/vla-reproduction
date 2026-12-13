@@ -97,7 +97,7 @@ def approval(path,values):
     output(path,values)
 
 
-def prepare(root,part,device):
+def planned_profile(root,part,device):
     source=RUNS/"priority-YJaBCiNJ/pi-smoke"
     profile=read(source/"approved-profile.json")
     profile["code_commit"]=code()["commit"]
@@ -124,6 +124,13 @@ def prepare(root,part,device):
         flags[flags.index("--xla_gpu_load_autotune_results_from="+old)]="--xla_gpu_load_autotune_results_from="+manifest["path"]
         c["runtime_env"]["XLA_FLAGS"]=shlex.join(flags)
         c["runtime_assets"]["autotuning"]={k:manifest[k] for k in ("path","bytes","sha256")}
+    return profile
+
+
+def prepare(root,part,device):
+    profile=planned_profile(root,part,device)
+    c=profile["models"][PI]
+    source=RUNS/"priority-YJaBCiNJ/pi-smoke"
     states=initial_states()
     rows=selected(part,states,c["contract_sha256"])
     root.mkdir()
@@ -385,7 +392,7 @@ def probe(base,end,a,*,reference=False):
             options[k+"_sha256"]=sha(v)
         if not spec.exists():output(spec,options)
         check(options["seconds"]>90 and options["budget_bytes"]>0,"lease exhausted")
-        approval(base/(stage+"-approval.json"),dict(stage=stage,spec=sha(spec),scope=read(spec),decision="yes"))
+        (approval if reference else getattr(a,"approve_probe",approval))(base/(stage+"-approval.json"),dict(stage=stage,spec=sha(spec),scope=read(spec),decision="yes"))
         check(read(spec)==options and end-time.time()>90 and read(spec)["budget_bytes"]<=a.bytes,"probe lease")
         if (base/"STOP").exists():raise SystemExit("STOP requested")
         subprocess.run([sys.executable,HERE.with_name("pi_horizon_probe.py"),spec,target,
@@ -425,10 +432,19 @@ def status(base):
 def run(base,a):
     parts=a.parts.split(",")
     check(parts==[k for k in COUNTS if k in parts] and parts,"unordered/unknown stages")
-    check(a.seconds>180 and a.bytes>0 and a.reserve>=0,"resource limits")
+    auto=getattr(a,"unattended",False)
+    check((auto or (a.seconds and a.seconds>180 and not getattr(a,"deadline",None))) and a.bytes>0 and a.reserve>=0,"resource limits")
     check(not subprocess.check_output(["git","-C",paths.ROOT,"status","--porcelain"]),"dirty checkout")
     device=a.device
     concurrent=hw.oft_active(RUNS,device)
+    grant=None
+    if auto:
+        from unattended import Grant
+        grant=Grant(sys.modules[__name__],base,a)
+        a.approve_probe=grant.probe
+        grant.bootstrap()
+    else:
+        check(not (base/"unattended.json").exists(),"resume with --unattended")
     if device["index"]==1:
         egl_gate(base,device)
         if (RUNS/"pi-k8-hlpe914v").exists() and not (base/"compatibility-proof.json").exists():
@@ -442,31 +458,39 @@ def run(base,a):
     check(used<a.bytes and shutil.disk_usage(base).free>=a.reserve+a.bytes-used,"capacity")
     leases=sorted(base.glob("lease-*.json"))
     lease=base/f"lease-{len(leases):06}.json"
-    approval(lease,dict(parts=parts,counts=COUNTS,commit=code()["commit"],allocation=binding,oft_at_start=concurrent,
+    authorize=grant.authorize if grant else approval
+    if grant:
+        grant.guard()
+        output(lease,dict(grant=grant.pin,end=grant.end,prior=sha(leases[-1]) if leases else None))
+    else:
+        approval(lease,dict(parts=parts,counts=COUNTS,commit=code()["commit"],allocation=binding,oft_at_start=concurrent,
              seconds=a.seconds,total_bytes=a.bytes,reserve=a.reserve,prior=sha(leases[-1]) if leases else None))
     import signal
     def shutdown(signum,frame):raise SystemExit(128+signum)
     signal.signal(signal.SIGHUP,shutdown)
     signal.signal(signal.SIGTERM,shutdown)
     if not (base/"allocation.json").exists():output(base/"allocation.json",binding)
-    end=time.time()+a.seconds
+    end=grant.end if grant else time.time()+a.seconds
     env=dict(os.environ,**hw.environment(device,base),PYTHONHASHSEED="7",MUJOCO_GL="egl",
              PYOPENGL_PLATFORM="egl",PYTHONDONTWRITEBYTECODE="1",
              PYTHONPATH=os.pathsep.join(map(str,[paths.ROOT/"openvla-oft",paths.ROOT/"LIBERO"])))
     env.pop("MUJOCO_EGL_DEVICE_ID",None)
     if (base/"STOP").exists():return
-    probe(base,end,a,reference=True)
+    if not grant:probe(base,end,a,reference=True)
     blocked=[]
     for part in parts:
         if (base/"STOP").exists() or time.time()+180>end:return
         root=base/part
+        if grant:grant.guard()
         if part=="h12":
             try:probe(base,end,a)
             except subprocess.CalledProcessError as exc:
                 journal(base,"blocked",part=part,reason=str(exc))
+                if grant:raise
                 blocked.append(part)
                 print("H12 blocked. See tuning/probe logs.",flush=True)
                 continue
+            if grant:grant.technical()
         if part=="future":
             check(len(restore(base/"h10"))==400,"H10 required")
             check((base/"h10/finished.json").exists(),"finish H10 before Future")
@@ -485,8 +509,9 @@ def run(base,a):
         check(p["allocation"]==device,"approved plan GPU")
         if part!="h12" and not a.retune_h10:validate_pi(profile["models"][PI])
         print(part,len(p["cells"]),root/"plan.json",flush=True)
-        approval(root/"approval.json",dict(plan=sha(root/"plan.json"),decision="yes"))
+        authorize(root/"approval.json",dict(plan=sha(root/"plan.json"),decision="yes"))
         if (root/"finished.json").exists():
+            if grant:grant.verify_finished(root)
             check(len(restore(root))==len(p["cells"])+(400 if part=="future" else 0),"incomplete stage")
             continue
         for phase in ("Smoke","Study"):
@@ -497,13 +522,19 @@ def run(base,a):
                       read(gate)["restart"] is True and read(gate)["plan"]==sha(root/"plan.json"),"Smoke gate")
                 artifacts(read(gate)["artifacts"])
                 print("Review",gate,"cases",read(gate)["cases"])
-                approval(root/"study.json",study_scope(root))
+                authorize(root/"study.json",study_scope(root))
             if time.time()+180>end or (base/"STOP").exists():return
+            if grant:grant.guard()
             env["MEASUREMENT_PHASE"]=part+" "+phase
             journal(root,"lease",phase=phase,lease=sha(lease),end=end)
             supervise([sys.executable,HERE,"worker",root,str(end-25)],env,device["uuid"],base,a.reserve,
                       end-time.time()-30,a.bytes,device=device)
             if not (gate if phase=="Smoke" else root/"finished.json").exists():return
+            if grant:
+                if phase=="Smoke":grant.seal(root)
+                else:
+                    grant.verify_finished(root)
+                    check(len(restore(root))==COUNTS[part]+(400 if part=="future" else 0),"incomplete ledger")
     status(base)
     if a.report and not (base/"STOP").exists():
         if hw.oft_active(RUNS,device):
@@ -526,7 +557,10 @@ def main():
         q.add_argument("base",type=Path)
         if op=="worker":q.add_argument("end",type=float)
         if op=="run":
-            for name in ("seconds","bytes","reserve"):q.add_argument("--"+name,type=int,required=True)
+            q.add_argument("--unattended",action="store_true")
+            q.add_argument("--deadline")
+            q.add_argument("--seconds",type=int)
+            for name in ("bytes","reserve"):q.add_argument("--"+name,type=int,required=True)
             q.add_argument("--gpu-index",type=int,choices=(0,1),required=True)
             q.add_argument("--gpu-uuid",required=True)
             q.add_argument("--recheck-h10",action="store_true")

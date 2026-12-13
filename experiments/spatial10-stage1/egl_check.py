@@ -85,7 +85,6 @@ def child(folder):
 
 
 def main():
-    from smoke import supervise
     p=argparse.ArgumentParser()
     p.add_argument("phase",choices=("identify","render","child"))
     p.add_argument("root",type=Path)
@@ -99,29 +98,39 @@ def main():
     with (base.parent/".pi-k8-1.lock").open("a") as lock,(base/"runner.lock").open("a") as runlock:
         for f in (lock,runlock):fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
         hw.oft_active(base.parent,device)
-        name=args.phase
-        receipt=base/f"egl-{name}.json"
-        if receipt.exists():
-            print("Existing verified receipt",gate(base,device,name))
-            return
-        prior=gate(base,device,"identify") if name=="render" else None
-        folder=base/(name+"-"+uuid.uuid4().hex)
-        folder.mkdir()
-        scope=dict(device=device,commit=code()["commit"],phase=name,identify=prior,seconds=120,
-                   budget_bytes=64*1024**2,decision="yes")
-        print(scope,folder,flush=True)
+        diagnostic(base,device,args.phase)
+
+
+def diagnostic(base,device,name,grant=None):
+    from smoke import supervise
+    target(device)
+    receipt=base/f"egl-{name}.json"
+    if receipt.exists():
+        print("Existing verified receipt",gate(base,device,name))
+        return
+    prior=gate(base,device,"identify") if name=="render" else None
+    folder=base/(name+"-"+uuid.uuid4().hex)
+    folder.mkdir()
+    scope=dict(device=device,commit=code()["commit"],phase=name,identify=prior,seconds=120,
+               budget_bytes=64*1024**2,decision="yes")
+    print(scope,folder,flush=True)
+    if grant:
+        grant.guard()
+        scope["grant"]=grant.pin
+        scope["budget_bytes"]=min(scope["budget_bytes"],grant.remaining())
+    else:
         check(input("Approve this GPU1 diagnostic? yes/no ").strip()=="yes","declined")
-        output(folder/"approval.json",scope)
-        env=dict(os.environ,**hw.environment(device,folder),MUJOCO_GL="egl",PYOPENGL_PLATFORM="egl",
-                 PYTHONDONTWRITEBYTECODE="1",PYTHONUNBUFFERED="1",MEASUREMENT_PHASE=name)
-        env.pop("MUJOCO_EGL_DEVICE_ID",None)
-        try:
-            supervise([sys.executable,Path(__file__).resolve(),"child",folder],env,GPU1,folder,0,
-                      scope["seconds"],scope["budget_bytes"],device=device)
-        finally:
-            if (folder/"process.log").exists():print((folder/"process.log").read_text())
-        output(receipt,dict(folder=str(folder),files={str(f):sha(f) for f in folder.glob("*") if f.is_file()}))
-        print("Verified",name,gate(base,device,name))
+    output(folder/"approval.json",scope)
+    env=dict(os.environ,**hw.environment(device,folder),MUJOCO_GL="egl",PYOPENGL_PLATFORM="egl",
+             PYTHONDONTWRITEBYTECODE="1",PYTHONUNBUFFERED="1",MEASUREMENT_PHASE=name)
+    env.pop("MUJOCO_EGL_DEVICE_ID",None)
+    try:
+        supervise([sys.executable,Path(__file__).resolve(),"child",folder],env,GPU1,folder,grant.reserve if grant else 0,
+                  scope["seconds"],scope["budget_bytes"],device=device)
+    finally:
+        if (folder/"process.log").exists():print((folder/"process.log").read_text())
+    output(receipt,dict(folder=str(folder),files={str(f):sha(f) for f in folder.glob("*") if f.is_file()}))
+    print("Verified",name,gate(base,device,name))
 
 
 if __name__=="__main__":main()
