@@ -10,7 +10,7 @@
 set -euo pipefail
 BASE="$HOME/vla-reproduction"
 REPO="$BASE/vla-reproduction"
-git -C "$REPO" fetch origin experiments/pi05-egl-nv-20261212
+git -C "$REPO" fetch origin experiments/pi05-unattended-20261213
 SHA=$(git -C "$REPO" rev-parse FETCH_HEAD)
 test "$SHA" = "${PIN:-$SHA}"
 git -C "$REPO" merge-base --is-ancestor 470d2f0b3e56e6781606a4becf599be0fa3f23b4 "$SHA"
@@ -23,7 +23,30 @@ bash gpu1_batch.sh new
 
 表示された D を控える。既存の .venv-libero-h100 と priority-YJaBCiNJ/pi-smoke/approved-profile.json の π0.5 専用環境を使用する。CPUテスト、固定資産と環境、初期状態、ffmpegを確認する。事前確認だけ再試行する場合は `bash gpu1_batch.sh preflight "$D"`。D は同一コード版の候補が1つなら省略できる。新規作成は初回だけ。
 
-## 2. GPU1の診断と旧証跡の再監査
+## 事前一括承認で実行する場合
+
+節1の新規 D だけを使う。既存の測定中の D に適用しない。現在のGPU1測定が終了し、研究室から次の割当を得た後、tmux 内で実行する。既存の外部承認ツールは使わない。下記の変数は研究室の許可値を設定する。END は UTC オフセット付きの絶対時刻（書式 YYYY-MM-DDTHH:MM:SS+09:00）、CAP はこの D 全体の最大バイト数、FREE は維持する空きバイト数。新規 D と同じ SHA の候補が1件なら D の引数は省略できる。
+
+```bash
+LIMITS=(--deadline "${END:?}" --bytes "${CAP:?}" --reserve "${FREE:?}")
+bash gpu1_batch.sh auto "${D:?}" "${LIMITS[@]}"
+```
+
+コード、実行先、期限、容量、全条件と初期状態・セル列のハッシュを確認し、許可するときだけ一度 yes と入力する。期限の180秒前には入力待ちを打ち切る。GPU1の識別・描画、pi-k8-hlpe914v の固定観測再監査、H10 400件、H12専用Autotuningと独立プロセス検証、H12 300件、Future 1500件の順。各Study前にSmokeを実行し、正常終了、証跡のハッシュ、全監査PASSとrestartを要求する。タスク失敗は監査失敗とは区別する。H12検証失敗時も停止する。自動スキップやH10再調整、レポート生成は許可範囲に含めない。以降の節2・3の個別承認手順は不要。
+
+`unattended.json` が承認範囲、各 `*.authority.json` がそのSHAに結び付く承認根拠。各段階の `approval.json` と `study.json` にplan SHA、後者と `smoke-pass.json` にSmoke SHAを保存する。GPU競合や容量不足を監督し、残り180秒以下では新段階を開始しない。容量監視は定期検査なので書き込みの余裕を確保する。NFSの個人quotaは別途確認する。
+
+以下は必要時だけ個別に実行する。再開時は同じ D と同一の LIMITS を指定する。STOP はセル境界等で有効になる。プロセスの終了を待ってから再開する。
+
+```bash
+bash gpu1_batch.sh status "$D"
+bash gpu1_batch.sh stop "$D"
+bash gpu1_batch.sh resume-auto "$D" "${LIMITS[@]}" </dev/null
+```
+
+期限の延長、容量や条件の変更は同じ承認で行えない。正常停止後の再開は台帳を検証し、確定セルを再利用する。Smoke出力後に異常終了して正常終了の証跡がない場合は停止する。承認ファイルを編集して続行しない。別SHAの正式測定の台帳は自動取り込みしない。
+
+## 2. 個別承認方式のGPU1診断と旧証跡の再監査
 
 GPU1の割当承認後、同じworktreeで順に実行する。各GPU診断は別の明示承認を要求し、監督下の子プロセスは最大120秒、ログ等の上限は各64MiB。識別と描画の両方が通るまで本測定の起動を拒否する。GPU0に対する描画、推論、プロセス操作は行わない。
 
