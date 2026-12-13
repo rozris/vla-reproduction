@@ -97,13 +97,14 @@ def approval(path,values):
     output(path,values)
 
 
-def planned_profile(root,part,device):
+def planned_profile(root,part,device,*,verify_assets=True):
     source=RUNS/"priority-YJaBCiNJ/pi-smoke"
     profile=read(source/"approved-profile.json")
     profile["code_commit"]=code()["commit"]
-    inspect(profile,True,{PI})
     c=profile["models"][PI]
-    validate_pi(c)
+    if verify_assets:
+        inspect(profile,True,{PI})
+        validate_pi(c)
     check(profile["gpu0_uuid"]==UUID and c["priority_pi"],"pi profile")
     c.update(alignment_k8=True,generation_horizon=12 if part=="h12" else 10)
     c["allocation"]=device
@@ -201,6 +202,10 @@ def worker(root,end):
     lease_watch(end+10)
     p,profile=approved(root)
     c=profile["models"][PI]
+    grant_pin=os.environ.pop("PI_GRANT_SHA",None)
+    if grant_pin or (root.parent/"unattended.json").exists():
+        from unattended import worker_gate
+        worker_gate(root,p,end,grant_pin,os.environ["MEASUREMENT_PHASE"])
     hw.activate(c["allocation"])
     done=restore(root)
     part=p["part"]
@@ -475,6 +480,8 @@ def run(base,a):
              PYOPENGL_PLATFORM="egl",PYTHONDONTWRITEBYTECODE="1",
              PYTHONPATH=os.pathsep.join(map(str,[paths.ROOT/"openvla-oft",paths.ROOT/"LIBERO"])))
     env.pop("MUJOCO_EGL_DEVICE_ID",None)
+    env.pop("PI_GRANT_SHA",None)
+    if grant:env["PI_GRANT_SHA"]=grant.pin
     if (base/"STOP").exists():return
     if not grant:probe(base,end,a,reference=True)
     blocked=[]

@@ -90,6 +90,7 @@ class Auto(unittest.TestCase):
     def launch(self,cmd,env,*args,**kw):
         self.calls.append(env["MEASUREMENT_PHASE"])
         root=cmd[3]
+        u.worker_gate(root,read(root/"plan.json"),float(cmd[4]),env["PI_GRANT_SHA"],self.calls[-1])
         pin=sha(root/"plan.json")
         if self.calls[-1].endswith("Study"):
             output(root/"finished.json",dict(plan=pin))
@@ -178,6 +179,12 @@ class Auto(unittest.TestCase):
         self.run_batch()
         self.assertEqual(self.calls[-1],"future Study")
         self.answer.assert_called_once()
+
+    def test_declined(self):
+        self.answer.side_effect=["no"]
+        with self.assertRaises(ValueError):self.run_batch()
+        self.assertFalse((self.base/"unattended.json").exists())
+        self.assertFalse(self.calls)
 
     def test_limits(self):
         with patch("pi_batch.disk_bytes",return_value=self.args.bytes),self.assertRaises(ValueError):self.run_batch()

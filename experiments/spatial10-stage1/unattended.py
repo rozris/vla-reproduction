@@ -45,6 +45,32 @@ def consent(scope, end):
     check(time.time()+180<end,"approval expired")
 
 
+def worker_gate(root,p,end,pin,phase):
+    """Rebind the child after the supervisor's GPU idle wait and before EGL."""
+    path=root.parent/"unattended.json"
+    check(pin and sha(path)==pin,"worker grant changed")
+    record=read(path)
+    scope=record["scope"]
+    part=root.name
+    limit=scope["plans"][part]
+    check(record["decision"]=="yes" and digest(scope)==record["scope_sha256"]
+          and scope["code"]==p["code"] and scope["base"]==str(root.parent)
+          and p["part"]==part and scope["device"]==p["allocation"]
+          and time.time()<end==datetime.fromisoformat(scope["deadline"]).timestamp()-25
+          and digest(p["cells"])==limit["rows_sha256"] and len(p["cells"])==limit["max_cells"],
+          "worker outside approved scope")
+    plan=sha(root/"plan.json")
+    study=(root/"smoke.json").exists()
+    check(phase==part+(" Study" if study else " Smoke"),"worker phase changed")
+    for name in (["approval","study"] if study else ["approval"]):
+        decision=dict(plan=plan,decision="yes")
+        if name=="study":
+            decision["smoke"]=sha(root/"smoke.json")
+            check(read(root/"smoke-pass.json")==dict(grant=pin,exit_code=0,**decision),"Smoke exit proof")
+        check(read(root/(name+".authority.json"))==dict(grant=pin,decision=decision,reason=name+".json"),
+              "worker authority")
+
+
 class Grant:
     def __init__(self,b,base,a):
         self.b,self.base,self.device=b,base,a.device
@@ -180,7 +206,7 @@ class Grant:
               and p["compatibility"]==self.compat and p["egl"]==self.egl
               and digest(p["states"])==self.scope["initial_states"] and
               digest(p["cells"])==limit["rows_sha256"] and len(p["cells"])==limit["max_cells"]
-              and profile==b.planned_profile(root,part,self.device),"outside grant")
+              and profile==b.planned_profile(root,part,self.device,verify_assets=False),"outside grant")
         if part=="h12":
             self.technical()
         if part=="future":
