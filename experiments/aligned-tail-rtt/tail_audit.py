@@ -1,0 +1,230 @@
+"""Independent closed-form replay of request boundaries, action indices and three clocks."""
+import csv
+import json
+import statistics
+import numpy as np
+from tail_spec import BUDGET, SUITE, TICK, check, digest, read, sha, publish
+
+
+def replay(c,events):
+    it = iter(events)
+
+    def pop(kind):
+        event = next(it,None)
+        check(event and event["event"]==kind,"event order: expected "+kind)
+        return event
+
+    k,lead,q = c["K"], c["L"], c["ticks"]
+    d,dt = k-lead,q*TICK
+    start = wall = pop("start")["wall"]
+    actions,requests = [],[]
+    v = installed = 0
+
+    def submit(n):
+        r = pop("submit")
+        check((r["rid"],r["capture_n"],r["capture_v"])==(len(requests)+1,n,v)
+              and wall<=r["capture_start"]<=r["copied"]<=r["submit_ns"],"capture boundary")
+        requests.append(dict(r,installed_at=None,used=0,unused=k,skip=0))
+        return r["submit_ns"]
+
+    def receive(n,drain=False):
+        nonlocal v,installed
+        e = pop("drain" if drain else "install")
+        r = requests[-1]
+        evidence = e["evidence"]
+        check(e["rid"]==r["rid"]==installed+1 and e["n"]==n and
+              wall<=e["take_start"]<=e["taken"] and
+              r["submit_ns"]<=evidence["entered"]<=e["send"]<e["received"]<=
+              evidence["trace_received"]<=evidence["saved"]<=e["taken"],"response identity/time")
+        rtt = e["received"]-e["send"]
+        ready = r["capture_v"]+rtt
+        skip = 0 if drain or not installed else lead
+        wait = 0 if drain else max(0,rtt-skip*dt)
+        v += wait
+        check((e["ready_v"],e["wait_ns"],e["v"],e["skip"])==(ready,wait,v,skip),"wait conservation")
+        if not drain:
+            check(n-r["capture_n"]==skip,"incorrect skip")
+            r.update(installed_at=n,unused=k-skip)
+            installed += 1
+        r.update(e,rtt_ns=rtt,queue_ns=evidence["entered"]-r["submit_ns"],
+                 encode_ns=e["send"]-evidence["entered"],snapshot_ns=r["copied"]-r["capture_start"],
+                 trace_ns=evidence["trace_received"]-e["received"],save_ns=evidence["saved"]-evidence["trace_received"],
+                 blocked_ns=e["taken"]-e["take_start"],observation_sha=evidence.get("observation_sha"))
+        for key in ("server_begin","server_end","raw_sha","canonical_sha"):
+            r[key] = evidence[key]
+        check(e["send"]<=r["server_begin"]<=r["server_end"]<=e["received"],"loopback server timing")
+        return e["taken"]
+
+    for n in range(BUDGET):
+        if not lead and n%k==0:
+            wall = submit(n)
+        if lead and n==0:
+            wall = submit(0)
+        if not n or (n>=k and (n-k)%d==0):
+            wall = receive(n)
+        if lead and n and n%d==0:
+            wall = submit(n)
+        a = pop("action")
+        rid = 1 if n<k else 2+(n-k)//d
+        r = requests[rid-1]
+        idx = n-(rid-1)*d
+        check((a["rid"],a["index"],a["n"])==(rid,idx,n) and r["installed_at"] is not None
+              and idx==r["skip"]+r["used"]<k,"wrong action position")
+        check(wall<=a["begin"]<=a["end"] and type(a["success"]) is bool,"action time")
+        check(a["commands"]==a["goals"]==1 and a["ticks"]==q and abs(a["delta_ns"]-dt)<=200
+              and abs(a["elapsed_ns"]-(n+1)*dt)<=200,"physics")
+        check((a["p_ns"],a["v_ns"],a["age_p_ns"],a["age_v_ns"],a["error_p_ns"],a["error_v_ns"])==
+              (n*dt,v,idx*dt,v-r["capture_v"],0,v-r["capture_v"]-idx*dt),"P/V alignment")
+        r["used"] += 1
+        r["unused"] -= 1
+        v += dt
+        wall = a["end"]
+        actions.append(a)
+        if a["success"]:break
+    n = len(actions)
+    terminal = pop("terminal")
+    pending = len(requests) if installed<len(requests) else None
+    check(terminal==dict(event="terminal",success=actions[-1]["success"],n=n,p_ns=n*dt,v_ns=v,
+                         wall=wall,remaining=requests[installed-1]["unused"],pending=pending),"terminal")
+    if pending:wall = receive(n,True)
+    closed = pop("closed")["wall"]
+    check(closed>=wall and not list(it),"post-terminal activity")
+    check(len(requests)==(n+d-1)//d and installed==1+(max(n-k,0)+d-1)//d and
+          sum(r["skip"] for r in requests)==lead*(installed-1) and
+          all(r["used"]+r["skip"]+r["unused"]==k and r["unused"]>=0 for r in requests),"chunk accounting")
+    for r in requests:
+        r["concurrent_ns"] = sum(max(0,min(a["end"],r["received"])-max(a["begin"],r["send"]))
+                                 for a in actions if a["rid"]<r["rid"])
+        r["server_overlap_ns"] = sum(max(0,min(a["end"],r["server_end"])-max(a["begin"],r["server_begin"]))
+                                     for a in actions if a["rid"]<r["rid"])
+    summary = dict(success=terminal["success"],N=n,P_ns=n*dt,V_ns=v,W_ns=terminal["wall"]-start,
+                   drain_ns=closed-terminal["wall"],wait_ns=v-n*dt,issued=len(requests),installed=installed,
+                   skipped=lead*(installed-1),unused=sum(r["unused"] for r in requests),
+                   mean_rtt_ns=statistics.mean(r["rtt_ns"] for r in requests),
+                   max_rtt_ns=max(r["rtt_ns"] for r in requests),
+                   server_overlap_ns=sum(r["server_overlap_ns"] for r in requests),
+                   wall_overlap_ns=sum(r["concurrent_ns"] for r in requests),
+                   mean_age_p_ns=statistics.mean(a["age_p_ns"] for a in actions),
+                   mean_age_v_ns=statistics.mean(a["age_v_ns"] for a in actions))
+    return summary,requests,actions
+
+
+def payload(root,model,rid,ev,init,prior):
+    from beyond_eval.serving.protocol import unpack,decode_request
+    from verify import reference_inputs
+    from tail_spec import K
+    from tail_wire import packet_hash
+    f = root/f"wire-{rid}.npz"
+    check(sha(f)==ev["sha256"],"changed packet")
+    with np.load(f,allow_pickle=False) as z:
+        req,resp,proof = (z[name].tobytes() for name in ("request","response","trace_packet"))
+    obs,meta = decode_request(req)
+    data = unpack(proof)
+    trace = json.loads(data["trace"].item())
+    result = unpack(resp)
+    check(trace["rid"]==meta["request_id"]==result["rid"].item()==rid and
+          meta["suite"]==SUITE and meta["task"]==trace["language"]==init["language"] and
+          trace["session"]==init["session"] and trace["before"]==prior and trace["after"] and
+          trace["request_sha"]==packet_hash(req) and trace["response_sha"]==packet_hash(resp)
+          and ev["observation_sha"]==trace["request_sha"],"RPC binding")
+    raw = data["raw"]
+    check(ev["raw_sha"]==packet_hash(raw.tobytes()) and
+          ev["canonical_sha"]==packet_hash(result["actions"].tobytes()) and
+          all(ev[t]==trace[t] for t in ("server_begin","server_end")),"trace mismatch")
+    check(raw.shape==(K[model],7) and np.isfinite(raw).all(),"raw output")
+    expected = raw.astype(np.float64)
+    if model=="openvla_oft":
+        expected[:,-1] = -np.sign(2*raw[:,-1]-1)
+        check(all("input/"+x in data for x in ("input_ids","pixel_values","proprio")),"OFT inputs")
+    else:
+        for name,value in reference_inputs(model,obs,meta["task"]).items():
+            check(np.array_equal(data["input/"+name],value),"pi input "+name)
+    check(result["actions"].dtype==data["canonical"].dtype==np.float64 and
+          np.array_equal(expected,result["actions"]) and np.array_equal(expected,data["canonical"]),
+          "action conversion")
+    return expected,trace["after"]
+
+
+def csv_data(rows):
+    import io
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream,fieldnames=list(rows[0]))
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({k:json.dumps(v,sort_keys=True) if isinstance(v,(list,dict)) else v for k,v in row.items()})
+    return stream.getvalue().encode()
+
+
+def audit(root,plan,uid,*,create=False):
+    check(not (root/"invalid.json").exists(),"invalid attempt")
+    events = [json.loads(line) for line in (root/"events.jsonl").read_text().splitlines()]
+    summary,req,actions = replay(plan["condition"],events)
+    cfg = read(root/"configuration.json")
+    profile = plan["profile"]
+    check(cfg["id"]==uid and cfg["measurement"]==plan["measurement_id"] and
+          profile["initial"][uid]==cfg["initial"] and cfg["seed"]==trial_seed(profile,uid),"trial binding")
+    hello = read(root/"handshake.json")
+    init = hello["init"]
+    proof = cfg["server"]["proof"]
+    check(init["identity"]==hello["hello"]["identity"]==cfg["server"]["identity"]==digest(proof)
+          and proof["profile"]==digest(profile) and proof["cuda"]["device"]==profile["device"] and
+          cfg["renderer"]["cuda"]["device"]==profile["device"] and cfg["renderer"]["current"] and
+          init["session"]==hello["hello"]["session"]==root.name and init["seed"]==cfg["seed"]
+          and init["language"]==cfg["language"],"runtime identity")
+    check(profile["K"]==plan["condition"]["K"] and proof["cuda"]["logical"]==0
+          and cfg["renderer"]["cuda"]["logical"]==0 and
+          proof["cuda"]["driver_api"]==cfg["renderer"]["cuda"]["driver_api"],"CUDA/renderer")
+    if profile["model"]=="pi05":
+        check(proof["dtype"]=="bfloat16" and proof["steps"]==10 and proof["cuda"]["jax_id"]==0
+              and proof["runtime"]["jax_enable_compilation_cache"] is False,"pi05 runtime")
+    else:
+        md = proof["metadata"]
+        check(md["model"]=="openvla_oft" and md["chunk_size"]==8 and
+              md["checkpoint_manifest_sha256"]==profile["pins"]["checkpoint"] and
+              md["precision"]=="bf16" and not md["load_in_4bit"] and md["compilation"]=="disabled","OFT runtime")
+    first = prior = hello["hello"]["initial"]
+    warm = read(root/"warmup.json")
+    check([r["rid"] for r in warm]==[-1,0],"warmup count")
+    for r in warm:
+        _,prior = payload(root,profile["model"],r["rid"],r["evidence"],init,prior)
+    prior = first
+    chunks = {}
+    for r in req:
+        chunks[r["rid"]],prior = payload(root,profile["model"],r["rid"],r["evidence"],init,prior)
+    check(len(list(root.glob("wire-*.npz")))==len(req)+2,"unaccounted response")
+    for a in actions:
+        check(np.array_equal(a["action"],chunks[a["rid"]][a["index"]]),"applied command")
+    for name,rows in (("requests",req),("actions",actions)):
+        path = root/(name+".csv")
+        contents = csv_data(rows)
+        if create:
+            with path.open("xb") as f:f.write(contents)
+        check(path.read_bytes()==contents,"changed "+name)
+    result = dict(id=uid,measurement=plan["measurement_id"],summary=summary,
+                  files={p.name:sha(p) for p in root.iterdir() if p.name!="audit.json"},
+                  status="PASS")
+    if create:publish(root/"audit.json",result)
+    check(read(root/"audit.json")==result,"independent audit mismatch")
+    return result
+
+
+def trial_seed(profile,uid):
+    from design import sampling
+    t,i = map(int,uid.split("/"))
+    model = profile["model"]
+    c = dict(model=model,task=t,trial=i,H=profile["K"],K=profile["K"])
+    pins = profile["pins"]
+    return sampling(c,profile["initial"][uid],pins["checkpoint"],pins["sampling"])["seed"]
+
+
+def done(root,plan):
+    result = {}
+    for f in sorted((root/"ledger").glob("*.json")):
+        entry = read(f)
+        uid = entry["id"]
+        folder = root/"attempts"/entry["attempt"]
+        check(uid in plan["trials"] and f.stem==uid.replace("/","-") and uid not in result and
+              folder.resolve().parent==root.resolve()/"attempts" and
+              sha(folder/"audit.json")==entry["audit_sha"],"ledger identity")
+        result[uid] = audit(folder,plan,uid)
+    return result
