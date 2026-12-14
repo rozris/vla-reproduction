@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
-from tail_spec import (K, CAL, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
+from tail_spec import (K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
                        encode, load_plan, make_plan, publish, read, sha, trials)
 
 BASE = Path.home()/"vla-reproduction"
@@ -126,7 +126,11 @@ def execute(root,plan,uid,ready):
     env = None
     index = plan["profile"]["device"]["index"]
     def monitor():
-        return dict(utc_ns=time.time_ns(),util_pct_mem_mib=query("--query-gpu=utilization.gpu,memory.used",index=index),
+        try:
+            watts = float(query("--query-gpu=power.draw",index=index))
+        except (ValueError,subprocess.CalledProcessError):
+            watts = None
+        return dict(utc_ns=time.time_ns(),wall_ns=time.perf_counter_ns(),power_w=watts,util_pct_mem_mib=query("--query-gpu=utilization.gpu,memory.used",index=index),
                     compute_pids=query("--query-compute-apps=pid",index=index).splitlines(),
                     host_load=os.getloadavg())
     try:
@@ -138,7 +142,7 @@ def execute(root,plan,uid,ready):
         np.random.seed(7)
         env,language = create_libero_env(suite.get_task(t),resolution=256)
         stabilize(env,initial)
-        world = PeriodWorld(env,plan["condition"]["ticks"])
+        world = PeriodWorld(env,plan["condition"]["physics_ticks"])
         open_trial(folder,plan,uid,ready,world,language,hw.active_display.current(world),monitor())
         publish(folder/"end-load.json",monitor())
         env.close()
@@ -200,17 +204,46 @@ def report(root):
     from tail_audit import done
     p = load_plan(root)
     results = done(root,p)
+    return summarize(root,p,results)
+
+
+def summarize(root,plan,results):
+    from collections import Counter
     rows = [v["summary"] for v in results.values()]
-    summary = dict(measurement=p["measurement_id"],condition=p["condition"],scope=p["scope"],
-                   valid=len(rows),planned=len(p["trials"]),provisional=len(rows)!=len(p["trials"]),
-                   invalid_attempts=len(list((root/"attempts").glob("*/invalid.json"))))
+    counts = Counter()
+    unfinished = invalid = 0
+    for folder in (root/"attempts").iterdir():
+        if not folder.is_dir():continue
+        failed = (folder/"invalid.json").is_file()
+        invalid += failed
+        if folder.joinpath("configuration.json").exists():
+            counts[read(folder/"configuration.json")["id"]] += 1
+        elif failed:
+            counts[read(folder/"invalid.json")["id"]] += 1
+        unfinished += not failed and not (folder/"audit.json").is_file()
+    missing = sorted(set(plan["trials"])-results.keys())
+    summary = dict(measurement=plan["measurement_id"],condition=plan["condition"],scope=plan["scope"],
+                   valid=len(rows),planned=len(plan["trials"]),provisional=bool(missing),missing=missing,
+                   invalid_attempts=invalid,incomplete_attempts=unfinished,retries=sum(n-1 for n in counts.values()),
+                   calibration_sha=plan["calibration_sha"],budget_ns=220*plan["condition"]["physics_period_ns"])
     if rows:
         summary["success_rate"] = statistics.mean(int(r["success"]) for r in rows)
-        for k in ("P_ns","V_ns","W_ns","N","wait_ns","mean_age_p_ns","mean_age_v_ns","issued","wall_overlap_ns","server_overlap_ns","mean_rtt_ns","max_rtt_ns"):
-            summary["mean_"+k] = statistics.mean(r[k] for r in rows)
-        for k in ("P_ns","V_ns","N"):
+        summary["budget_rate"] = statistics.mean(int(r["budget_hit"]) for r in rows)
+        summary["timeout_rate"] = statistics.mean(int(not r["success"]) for r in rows)
+        summary["peak_rtt_ns"] = max(r["max_rtt_ns"] for r in rows)
+        for k in rows[0]:
+            if k not in ("success","budget_hit"):
+                summary["mean_"+k] = statistics.mean(r[k] for r in rows)
+        for k in ("P_ns","V_ns","W_ns","N"):
             values = [r[k] for r in rows if r["success"]]
             summary["success_"+k] = statistics.mean(values) if values else None
+            task_values = {}
+            for uid,result in results.items():
+                if result["summary"]["success"]:
+                    task_values.setdefault(uid.split("/")[0],[]).append(result["summary"][k])
+            summary["equal_task_success_"+k] = (statistics.mean(statistics.mean(v) for v in task_values.values())
+                                                if task_values else None)
+        summary["successful_tasks"] = len(task_values)
     return summary
 
 
@@ -273,7 +306,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model",choices=K,required=True)
     parser.add_argument("--mode",choices=["sync","aligned_tail"],required=True)
-    parser.add_argument("--period-mode",choices=[FIXED,CAL],required=True)
+    parser.add_argument("--period-mode",choices=[FIXED,*CALIBRATED],required=True)
     parser.add_argument("--overlap-pct",type=int,required=True)
     parser.add_argument("--calibration",type=Path)
     parser.add_argument("--out",required=True,type=Path)
@@ -295,13 +328,13 @@ def main():
               and (not a.load_tag or source["load"]==a.load_tag),"calibration source")
         if a.dry_run:cal = verified(a.calibration,source,a.scope)
     c = condition(a.model,a.mode,a.period_mode,a.overlap_pct,cal,preview=True)
-    check(not a.calibration or a.period_mode==CAL,"unexpected calibration")
+    check(not a.calibration or a.period_mode in CALIBRATED,"unexpected calibration")
     if a.dry_run:
         print(json.dumps(dict(**c,scope=a.scope,trials=len(trials(a.scope)),
                               calibration=str(a.calibration) if a.calibration else None,
-                              period_status="known" if c["ticks"] else "uncalibrated")))
+                              period_status="known" if c["control_period_ns"] is not None else "uncalibrated")))
         return
-    check(a.period_mode!=CAL or a.calibration,"missing calibration")
+    check(a.period_mode not in CALIBRATED or a.calibration,"missing calibration")
     launch(a)
 
 

@@ -1,9 +1,48 @@
 """Independent closed-form replay of request boundaries, action indices and three clocks."""
 import csv
+from fractions import Fraction
+import math
 import json
 import statistics
 import numpy as np
-from tail_spec import BUDGET, SUITE, TICK, check, digest, read, sha, publish
+from tail_spec import K, CAL, CAL50, FIXED, SCHEMA, BUDGET, SUITE, TICK, check, digest, read, sha, publish
+
+
+def clocks(c):
+    # Reconstruct C independently from the exact target, F from the treatment.
+    k = K[c["model"]]
+    lead = math.ceil(Fraction(k*c["p"],100))
+    mode = c["period_mode"]
+    check((c["K"],c["L"],c["D"])==(k,lead,k-lead) and
+          ((c["mode"]=="sync" and c["p"]==0 and mode==FIXED) or
+           (c["mode"]=="aligned_tail" and c["p"] in (10,25,50) and mode in (FIXED,CAL,CAL50))),
+          "invalid queue contract")
+    target = Fraction(*c["target_ns"])
+    check(target>0 and (mode!=FIXED or target==50_000_000),"invalid target")
+    ctrl = math.ceil(target/TICK)*TICK
+    phys = ctrl if mode==CAL else 50_000_000
+    check(all(type(c[key]) is int for key in ("control_period_ns","physics_period_ns","physics_ticks"))
+          and ctrl==c["control_period_ns"]==c["period_ns"] and phys==c["physics_period_ns"]
+          and phys//TICK==c["physics_ticks"]==c["ticks"]
+          and Fraction(*c["rounding_ns"])==ctrl-target,"clock contract")
+    return ctrl,phys
+
+
+def calibration_binding(plan):
+    c = plan["condition"]
+    check(plan["schema"]==SCHEMA,"v3 audit required")
+    path = plan["calibration_path"]
+    if c["period_mode"]==FIXED:
+        check(path is None and plan["calibration_sha"] is None,"unexpected calibration")
+        return
+    check(path and sha(path)==plan["calibration_sha"],"calibration hash")
+    cal = read(path)
+    maxima = [entry["max_ns"] for entry in cal["episodes"].values()]
+    check(cal["profile"]==digest(plan["profile"]) and cal["scope"]==plan["scope"] and
+          set(cal["episodes"])==set(plan["trials"]) and all(type(x) is int and x>0 for x in maxima)
+          and cal["R_ns"]==[sum(maxima),len(maxima)] and cal["factor"]==[3,2]
+          and Fraction(*c["target_ns"])==Fraction(3*sum(maxima),2*len(maxima)*c["L"]),
+          "episode maxima or calibration target")
 
 
 def replay(c,events):
@@ -14,15 +53,16 @@ def replay(c,events):
         check(event and event["event"]==kind,"event order: expected "+kind)
         return event
 
-    k,lead,q = c["K"], c["L"], c["ticks"]
-    d,dt = k-lead,q*TICK
+    ctrl,phys = clocks(c)
+    k,lead,q = c["K"], c["L"], phys//TICK
+    d = k-lead
     start = wall = pop("start")["wall"]
     actions,requests = [],[]
     v = installed = 0
 
     def submit(n):
         r = pop("submit")
-        check((r["rid"],r["capture_n"],r["capture_v"])==(len(requests)+1,n,v)
+        check((r["rid"],r["capture_n"],r["capture_p"],r["capture_v"])==(len(requests)+1,n,n*phys,v)
               and wall<=r["capture_start"]<=r["copied"]<=r["submit_ns"],"capture boundary")
         requests.append(dict(r,installed_at=None,used=0,unused=k,skip=0))
         return r["submit_ns"]
@@ -39,7 +79,7 @@ def replay(c,events):
         rtt = e["received"]-e["send"]
         ready = r["capture_v"]+rtt
         skip = 0 if drain or not installed else lead
-        wait = 0 if drain else max(0,rtt-skip*dt)
+        wait = 0 if drain else max(0,rtt-skip*ctrl)
         v += wait
         check((e["ready_v"],e["wait_ns"],e["v"],e["skip"])==(ready,wait,v,skip),"wait conservation")
         if not drain:
@@ -71,20 +111,25 @@ def replay(c,events):
         check((a["rid"],a["index"],a["n"])==(rid,idx,n) and r["installed_at"] is not None
               and idx==r["skip"]+r["used"]<k,"wrong action position")
         check(wall<=a["begin"]<=a["end"] and type(a["success"]) is bool,"action time")
-        check(a["commands"]==a["goals"]==1 and a["ticks"]==q and abs(a["delta_ns"]-dt)<=200
-              and abs(a["elapsed_ns"]-(n+1)*dt)<=200,"physics")
+        check(a["commands"]==a["goals"]==1 and a["ticks"]==q and abs(a["delta_ns"]-phys)<=200
+              and abs(a["elapsed_ns"]-(n+1)*phys)<=200,"physics")
+        age_p = a["p_ns"]-r["capture_p"]
+        age_v = a["v_ns"]-r["capture_v"]
+        check(age_p==idx*phys and age_v-idx*ctrl==r["wait_ns"],"request age")
         check((a["p_ns"],a["v_ns"],a["age_p_ns"],a["age_v_ns"],a["error_p_ns"],a["error_v_ns"])==
-              (n*dt,v,idx*dt,v-r["capture_v"],0,v-r["capture_v"]-idx*dt),"P/V alignment")
+              (n*phys,v,age_p,age_v,age_p-idx*phys,age_v-idx*ctrl),"P/V alignment")
         r["used"] += 1
         r["unused"] -= 1
-        v += dt
+        v += ctrl
         wall = a["end"]
         actions.append(a)
         if a["success"]:break
     n = len(actions)
     terminal = pop("terminal")
     pending = len(requests) if installed<len(requests) else None
-    check(terminal==dict(event="terminal",success=actions[-1]["success"],n=n,p_ns=n*dt,v_ns=v,
+    waits = sum(r["wait_ns"] for r in requests[:installed])
+    check(v==n*ctrl+waits,"virtual conservation")
+    check(terminal==dict(event="terminal",success=actions[-1]["success"],n=n,p_ns=n*phys,v_ns=v,wait_ns=waits,
                          wall=wall,remaining=requests[installed-1]["unused"],pending=pending),"terminal")
     if pending:wall = receive(n,True)
     closed = pop("closed")["wall"]
@@ -97,8 +142,13 @@ def replay(c,events):
                                  for a in actions if a["rid"]<r["rid"])
         r["server_overlap_ns"] = sum(max(0,min(a["end"],r["server_end"])-max(a["begin"],r["server_begin"]))
                                      for a in actions if a["rid"]<r["rid"])
-    summary = dict(success=terminal["success"],N=n,P_ns=n*dt,V_ns=v,W_ns=terminal["wall"]-start,
-                   drain_ns=closed-terminal["wall"],wait_ns=v-n*dt,issued=len(requests),installed=installed,
+    summary = dict(success=terminal["success"],N=n,P_ns=n*phys,V_ns=v,W_ns=terminal["wall"]-start,
+                   drain_ns=closed-terminal["wall"],wait_ns=waits,issued=len(requests),
+                   first_wait_ns=requests[0]["wait_ns"],later_wait_ns=waits-requests[0]["wait_ns"],
+                   generated=k*len(requests),applied=n,budget_hit=n==BUDGET,
+                   max_abs_error_p_ns=max(abs(a["error_p_ns"]) for a in actions),
+                   mean_error_v_ns=statistics.mean(a["error_v_ns"] for a in actions),
+                   max_abs_clock_error_ns=max(abs(a["elapsed_ns"]-(i+1)*phys) for i,a in enumerate(actions)),installed=installed,
                    skipped=lead*(installed-1),unused=sum(r["unused"] for r in requests),
                    mean_rtt_ns=statistics.mean(r["rtt_ns"] for r in requests),
                    max_rtt_ns=max(r["rtt_ns"] for r in requests),
@@ -157,8 +207,20 @@ def csv_data(rows):
 
 def audit(root,plan,uid,*,create=False):
     check(not (root/"invalid.json").exists(),"invalid attempt")
+    calibration_binding(plan)
     events = [json.loads(line) for line in (root/"events.jsonl").read_text().splitlines()]
     summary,req,actions = replay(plan["condition"],events)
+    states = [a["state"] for a in actions]
+    dims = {key:len(x) for key,x in states[0].items()}
+    objects = {key[:-4] for key in dims if key.startswith("object/") and key.endswith("/pos")}
+    check(dims["eef"]==3 and dims["eef_rotation"]==9 and dims["gripper"]==2 and
+          dims["qpos"]>0 and dims["qvel"]>0 and objects and
+          all(dims[obj+"/pos"]==3 and dims[obj+"/quat"]==4 for obj in objects),"state schema")
+    for state in states:
+        check(state.keys()==dims.keys() and all(len(values)==dims[key] and all(math.isfinite(x) for x in values)
+               for key,values in state.items()),"state values")
+    summary["eef_path_after_first_m"] = sum(math.dist(x["eef"],y["eef"]) for x,y in zip(states,states[1:]))
+    summary["joint_path_after_first"] = sum(math.dist(x["qpos"],y["qpos"]) for x,y in zip(states,states[1:]))
     cfg = read(root/"configuration.json")
     profile = plan["profile"]
     check(cfg["id"]==uid and cfg["measurement"]==plan["measurement_id"] and

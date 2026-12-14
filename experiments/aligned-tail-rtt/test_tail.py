@@ -6,7 +6,7 @@ from time import perf_counter_ns as now
 import unittest
 from unittest.mock import patch
 import numpy as np
-from tail_spec import CAL, FIXED, K, TICK, matrix, condition, make_plan, publish, sha, digest, read
+from tail_spec import CAL, CAL50, CALIBRATED, FIXED, K, TICK, matrix, condition, make_plan, publish, sha, digest, read
 from timeline import evaluate
 from tail_audit import audit, replay, done
 import calibrate
@@ -17,7 +17,9 @@ CAL_DATA = {"R_ns":[260_000_000,2]}
 
 
 def fake_apply(n,q,stop):
-    return n==stop,dict(ticks=q,goals=1,commands=1,delta_ns=q*TICK,elapsed_ns=n*q*TICK)
+    return n==stop,dict(ticks=q,goals=1,commands=1,delta_ns=q*TICK,elapsed_ns=n*q*TICK,
+                     state={"qpos":[float(n)],"qvel":[0.],"gripper":[0.,0.],"eef":[float(n),0.,0.],
+                            "eef_rotation":[0.]*9,"object/test/pos":[0.]*3,"object/test/quat":[0.]*4})
 
 
 def simulate(c,stop,modify=lambda r:r):
@@ -46,14 +48,14 @@ def simulate(c,stop,modify=lambda r:r):
 
 
 class Queue(unittest.TestCase):
-    def test_all_3080_and_budget(self):
+    def test_all_4400_and_budget(self):
         expected = {(OFT,10):(32,32,31,5),(OFT,25):(37,37,72,4),(OFT,50):(55,54,212,8),
                     (PI,10):(25,25,24,6),(PI,25):(32,31,90,10),(PI,50):(44,43,210,10)}
-        self.assertEqual(set(matrix()),{(m,"aligned_tail",b,p) for m,p in expected for b in (CAL,FIXED)}
+        self.assertEqual(set(matrix()),{(m,"aligned_tail",b,p) for m,p in expected for b in (CAL,CAL50,FIXED)}
                          |{(m,"sync",FIXED,0) for m in K})
-        self.assertEqual(len(matrix()),14)
+        self.assertEqual(len(matrix()),20)
         for m,mode,b,p in matrix():
-            c = condition(m,mode,b,p,CAL_DATA if b==CAL else None)
+            c = condition(m,mode,b,p,CAL_DATA if b in CALIBRATED else None)
             for stop in range(1,222):
                 s,r,a = replay(c,simulate(c,stop))
                 self.assertEqual((s["N"],s["success"]),(min(stop,220),stop<=220))
@@ -80,14 +82,18 @@ class Queue(unittest.TestCase):
         import sweep
         with TemporaryDirectory() as temp:
             folder = Path(temp)/"study"
-            for scope,total in (("smoke",28),("study",1400)):
+            for scope,total in (("smoke",40),("study",2000)):
                 lines = subprocess.check_output([sys.executable,Path(sweep.__file__),"--out",folder,
                          "--scope",scope,"--dry-run"],text=True).splitlines()
                 rows = list(map(json.loads,lines))
                 self.assertEqual(sum(r["trials"] for r in rows),total)
-                self.assertEqual(len({r["out"] for r in rows}),14)
+                self.assertEqual(len({r["out"] for r in rows}),20)
                 self.assertEqual(sum(r["ticks"] is None for r in rows),6)
-                self.assertFalse(folder.exists())
+                self.assertEqual(sum(r["control_period_ns"] is None for r in rows),12)
+                for row in rows:
+                    if row["period_mode"]==CAL50:
+                        self.assertEqual((row["physics_period_ns"],row["physics_ticks"]),(50_000_000,25))
+                        self.assertIsNone(row["control_period_ns"])
             with patch("sweep.matrix",return_value=matrix()[:-1]),self.assertRaises(ValueError):
                 list(sweep.jobs())
             for extra in ([],["--gpu-authorized"]):
@@ -123,14 +129,14 @@ class Queue(unittest.TestCase):
             with self.assertRaises(ValueError):calibrate.calculate({},"smoke",bad)
 
 
-def loopback(root,model,p,cal=None):
+def loopback(root,model,p,cal=None,period=None):
     from run import open_trial
     from verify import reference_inputs
     from tail_wire import service
     from websockets.sync.server import serve
     k = K[model]
     profile = dict(model=model,K=k,revision="test",pins=dict(checkpoint="a",sampling="b"),initial={"0/0":"x","6/0":"y"},device={})
-    plan = make_plan(profile,"smoke","aligned_tail" if p else "sync",CAL if cal else FIXED,p,cal)
+    plan = make_plan(profile,"smoke","aligned_tail" if p else "sync",period or (CAL if cal else FIXED),p,cal)
     publish(root/"plan.json",plan)
     (root/"attempts").mkdir()
     (root/"ledger").mkdir()
@@ -177,6 +183,7 @@ def loopback(root,model,p,cal=None):
                 server.shutdown()
                 thread.join(5)
         assert calls==[0,0,0,plan["condition"]["D"]]+([k] if p==50 else [])
+        publish(folder/"end-load.json",{})
         result = audit(folder,plan,uid,create=True)
         if p:assert result["summary"]["wall_overlap_ns"]>0
         publish(root/"ledger"/(uid.replace("/","-")+".json"),
@@ -203,12 +210,32 @@ class Transport(unittest.TestCase):
                 out = root/rel
                 out.mkdir(parents=True)
                 cal = out.parent/"calibration.json"
-                loopback(out,model,p,cal if b==CAL else None)
+                loopback(out,model,p,cal if b in CALIBRATED else None,b)
                 if mode=="sync":publish(cal,calibrate.build(out))
             with redirect_stdout(io.StringIO()) as buf:
-                sweep.collect(root,"smoke")
+                sweep.collect(root,"smoke",root/"report")
+            paired = read(root/"report/fixed_vs_b.json")
+            self.assertTrue(paired["complete"])
+            self.assertEqual(len(paired["pairs"]),12)
+            self.assertTrue(all(pair["equal"] for pair in paired["pairs"]))
+            self.assertEqual(paired["mismatches"],0)
+            with (root/"report/comparisons.csv").open() as file:
+                comparisons = list(csv.DictReader(file))
+            self.assertEqual(len(comparisons),12)
+            import subprocess,sys
+            lines = subprocess.check_output([sys.executable,Path(sweep.__file__),"--out",root,
+                                             "--scope","smoke","--dry-run"],text=True)
+            resolved = list(map(json.loads,lines.splitlines()))
+            self.assertTrue(all(c["period_status"]=="known" for c in resolved))
+            for model in K:
+                calibrated = [c for c in resolved if c["model"]==model and c["calibration_sha"]]
+                self.assertEqual(len(calibrated),6)
+                self.assertEqual({c["calibration_sha"] for c in calibrated},{sha(root/model/"calibration.json")})
+                for p in (10,25,50):
+                    self.assertEqual(len({c["control_period_ns"] for c in calibrated if c["p"]==p}),1)
+            self.assertTrue(all(float(item["delta_success_pp"])==0 for item in comparisons))
             rows = list(csv.DictReader(io.StringIO(buf.getvalue())))
-            self.assertEqual(len(rows),14)
+            self.assertEqual(len(rows),20)
             self.assertTrue(all(x["valid"]=="2" and x["provisional"]=="False" for x in rows))
 
     def test_sync_to_calibrated(self):
@@ -222,5 +249,141 @@ class Transport(unittest.TestCase):
             c = make_plan(plan["profile"],"smoke","aligned_tail",CAL,50,f)
             self.assertEqual(c["calibration_sha"],sha(f))
             with self.assertRaises(FileExistsError):publish(f,{})
+            from tail_spec import load_plan
+            from tail_audit import calibration_binding
+            calibration_binding(c)
+            with self.assertRaises(ValueError):calibration_binding(dict(c,calibration_sha="0"*64))
+            changed = dict(c,condition=dict(c["condition"],target_ns=[999,1]))
+            with self.assertRaises(ValueError):calibration_binding(changed)
+            legacy = root/"old"
+            legacy.mkdir()
+            publish(legacy/"plan.json",dict(plan,schema="aligned-tail-rtt-v2"))
+            with self.assertRaises(ValueError):load_plan(legacy)
             (root/"attempts/0/requests.csv").write_text("altered")
             with self.assertRaises(ValueError):calibrate.verified(f,plan["profile"],"smoke")
+
+
+def timed(c,count,initial,later):
+    clock = iter(range(0,10**14,10**9))
+    def stamp(r):
+        r["send"] = next(clock)
+        r["received"] = r["send"]+(initial if r["rid"]==1 else later)*1_000_000
+        r["evidence"].update(entered=r["send"],server_begin=r["send"],server_end=r["received"],
+                             trace_received=next(clock),saved=next(clock))
+        return r
+    with patch("timeline.now",lambda:next(clock)):
+        return replay(c,simulate(c,count,stamp))
+
+
+class IndependentClocks(unittest.TestCase):
+    def test_kit_reference(self):
+        import csv
+        with Path(__file__).with_name("expected_smoke_clocks.csv").open() as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(len(rows),20)
+        for row in rows:
+            m,mode,b = (row[key] for key in ("model","mode","period_mode"))
+            cal = dict(R_ns=[{PI:100187900,OFT:123206500}[m],1]) if b in CALIBRATED else None
+            c = condition(m,mode,b,int(row["p"]),cal)
+            s,_,_ = timed(c,220,120,100)
+            self.assertEqual([int(x) for x in list(row.values())[4:]],
+                    [c["K"],c["L"],c["D"],c["control_period_ns"],c["physics_period_ns"],c["physics_ticks"],
+                     c["L"]*c["control_period_ns"],c["L"]*c["physics_period_ns"],s["P_ns"],s["V_ns"]-s["wait_ns"],
+                     s["issued"],s["installed"],s["skipped"],s["unused"]])
+
+    def test_boundaries(self):
+        c = condition(OFT,"aligned_tail",CAL50,25,CAL_DATA)
+        self.assertEqual((c["control_period_ns"],c["physics_ticks"]),(98_000_000,25))
+        for delay,wait in [(195,0),(196,0),(197,1)]:
+            s,r,a = timed(c,9,120,delay)
+            self.assertEqual((r[1]["wait_ns"],a[8]["index"]),(wait*10**6,2))
+            self.assertEqual((s["P_ns"],s["V_ns"],s["wait_ns"]),
+                             (450_000_000,(1002+wait)*10**6,(120+wait)*10**6))
+        c = condition(PI,"aligned_tail",CAL50,50,dict(R_ns=[100187900,1]))
+        s,r,a = timed(c,11,100,100)
+        self.assertEqual((s["P_ns"],s["V_ns"],s["wait_ns"]),(550000000,452000000,100000000))
+        self.assertEqual((a[10]["age_p_ns"],a[10]["age_v_ns"]),(250000000,160000000))
+        for n,expected in [(8,(2,1,0,8)),(9,(3,2,4,11))]:
+            s,_,_ = timed(condition(OFT,"aligned_tail",CAL50,50,CAL_DATA),n,120,197)
+            self.assertEqual(tuple(s[k] for k in ("issued","installed","skipped","unused")),expected)
+
+    def test_clock_separation(self):
+        for model in (PI,OFT):
+            for p in (10,25,50):
+                fixed = condition(model,"aligned_tail",FIXED,p)
+                for data in (CAL_DATA,dict(R_ns=[100000000*fixed["L"],3])):
+                    cases = [fixed]+[condition(model,"aligned_tail",b,p,data) for b in CALIBRATED]
+                    records = [timed(c,220,120,197) for c in cases]
+                    for field in ("wait_ns","V_ns","later_wait_ns"):
+                        self.assertEqual(records[1][0][field],records[2][0][field])
+                        if cases[1]["control_period_ns"]==50_000_000:
+                            self.assertEqual(records[0][0][field],records[1][0][field])
+                    for x,y,z in zip(*(r[2] for r in records)):
+                        self.assertEqual(x["action"],y["action"])
+                        self.assertEqual(y["action"],z["action"])
+                        self.assertEqual(x["state"],z["state"])
+                        self.assertEqual(x["elapsed_ns"],z["elapsed_ns"])
+                        self.assertEqual(y["v_ns"],z["v_ns"])
+
+    def test_injected_divergence(self):
+        c = condition(OFT,"aligned_tail",CAL50,25,CAL_DATA)
+        for field in ("control_period_ns","physics_period_ns","physics_ticks","ticks","period_ns"):
+            with self.assertRaises(ValueError):replay(dict(c,**{field:c[field]+1}),simulate(c,9))
+        for kind,key in [("submit","capture_p"),("terminal","wait_ns"),("action","elapsed_ns"),
+                         ("action","delta_ns"),("action","commands"),("action","age_p_ns"),
+                         ("action","error_v_ns"),("action","p_ns"),("action","v_ns")]:
+            events = simulate(c,9)
+            next(x for x in events if x["event"]==kind)[key] += 201
+            with self.assertRaises(ValueError):replay(c,events)
+        events = simulate(c,9)
+        i = next(i for i,e in enumerate(events) if e["event"]=="action")
+        events.insert(i,events[i])
+        with self.assertRaises(ValueError):replay(c,events)
+        with self.assertRaises(ValueError):condition(PI,"aligned_tail",CAL50,25)
+
+    def test_mismatch_and_paired_analysis(self):
+        from comparison import first_difference,paired,arrays_diff
+        with TemporaryDirectory() as d:
+            paths = [Path(d)/str(i) for i in (1,2)]
+            for i,path in enumerate(paths):
+                path.mkdir()
+                action = dict(event="action",n=0,rid=1,action=[0.]*7,index=0,state={"qpos":[float(i)]},success=True)
+                (path/"events.jsonl").write_text(json.dumps(action))
+            with patch("comparison.packet",return_value=[]):
+                diff = first_difference(*paths)
+                self.assertEqual((diff["rid"],diff["n"],diff["array"],diff["max_abs"]),(1,1,"qpos",1))
+        self.assertIsNotNone(arrays_diff({"a":np.ones(2,np.float32)},{"a":np.ones(2)}))
+        win,loss = dict(success=True),dict(success=False)
+        row = paired({"a":win,"b":loss,"c":loss},{"a":loss,"b":loss})
+        self.assertEqual((row["paired"],row["delta_success_pp"],row["both_failed"]),(2,50,1))
+        self.assertIsNone(row["both_success_delta_P_ns"])
+
+    def test_missing_calibration_blocks_launch(self):
+        import run
+        with patch("sys.argv",["run.py","--model",OFT,"--mode","aligned_tail","--period-mode",CAL50,
+                              "--overlap-pct","25","--out","ignored"]),patch("run.launch") as launch:
+            with self.assertRaisesRegex(ValueError,"missing calibration"):
+                run.main()
+            launch.assert_not_called()
+
+    def test_rpc_disconnect_and_timeout(self):
+        from websockets.sync.server import serve
+        from websockets.sync.client import connect
+        from websockets.exceptions import ConnectionClosed
+        from tail_wire import Client
+        for timeout in (True,False):
+            finish = Event()
+            def handler(ws):
+                ws.recv()
+                if timeout:finish.wait(3)
+            with TemporaryDirectory() as tmp,serve(handler,"127.0.0.1",0) as server:
+                thread = Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                try:
+                    with connect(f"ws://127.0.0.1:{server.socket.getsockname()[1]}") as ws:
+                        with patch("tail_wire.TIMEOUT",.1),self.assertRaises(TimeoutError if timeout else ConnectionClosed):
+                            Client(ws,Path(tmp),PI,{})
+                finally:
+                    finish.set()
+                    server.shutdown()
+                    thread.join(4)

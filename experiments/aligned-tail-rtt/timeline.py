@@ -14,7 +14,10 @@ def freeze(obs):
 
 
 def evaluate(c, capture, rpc, apply, emit, *, timeout=240):
-    k, lead, dt = c["K"], c["L"], c["period_ns"]
+    k, lead = c["K"], c["L"]
+    control, physical, ticks = c["control_period_ns"], c["physics_period_ns"], c["physics_ticks"]
+    check(control and physical==ticks*TICK, "unknown or inconsistent clocks")
+    p = waits = 0
     n = v = issued = 0
     active = deque()
     pending = None
@@ -29,14 +32,14 @@ def evaluate(c, capture, rpc, apply, emit, *, timeout=240):
             begin = now()
             obs = freeze(capture())
             copied = now()
-            info = dict(rid=issued,capture_n=n,capture_v=v,capture_start=begin,copied=copied)
+            info = dict(rid=issued,capture_n=n,capture_p=p,capture_v=v,capture_start=begin,copied=copied)
             submit_ns = now()
             future = pool.submit(rpc,issued,obs)
             emit(dict(event="submit",**info,submit_ns=submit_ns))
             return info,future
 
         def take(job,drain=False):
-            nonlocal v
+            nonlocal v,waits
             info,future = job
             begin = now()
             response = future.result(timeout=timeout)
@@ -48,6 +51,7 @@ def evaluate(c, capture, rpc, apply, emit, *, timeout=240):
                   np.isfinite(actions).all(), "invalid action chunk")
             ready = info["capture_v"]+recv-send
             delay = 0 if drain else max(0,ready-v)
+            waits += delay
             v += delay
             skip = 0 if drain else n-info["capture_n"]
             if not drain:
@@ -70,19 +74,21 @@ def evaluate(c, capture, rpc, apply, emit, *, timeout=240):
             req,i,action = active.popleft()
             check(n-req["capture_n"]==i, "misaligned action")
             begin = now()
-            success,actual = apply(action.copy(),c["ticks"])
+            success,actual = apply(action.copy(),ticks)
             end = now()
-            check(type(success) is bool and actual["ticks"]==c["ticks"] and
-                  actual["goals"]==actual["commands"]==1 and abs(actual["delta_ns"]-dt)<=200
-                  and abs(actual["elapsed_ns"]-(n+1)*dt)<=200,"physical timing violation")
+            check(type(success) is bool and actual["ticks"]==ticks and
+                  actual["goals"]==actual["commands"]==1 and abs(actual["delta_ns"]-physical)<=200
+                  and abs(actual["elapsed_ns"]-p-physical)<=200,"physical timing violation")
+            age_p = p-req["capture_p"]
             age_v = v-req["capture_v"]
             emit(dict(event="action",n=n,rid=req["rid"],index=i,action=action.tolist(),
-                      begin=begin,end=end,p_ns=n*dt,v_ns=v,success=success,
-                      age_p_ns=i*dt,age_v_ns=age_v,error_p_ns=0,error_v_ns=age_v-i*dt,**actual))
+                      begin=begin,end=end,p_ns=p,v_ns=v,success=success,
+                      age_p_ns=age_p,age_v_ns=age_v,error_p_ns=age_p-i*physical,error_v_ns=age_v-i*control,**actual))
             n += 1
-            v += dt
+            p += physical
+            v += control
             if success or n==BUDGET:
-                emit(dict(event="terminal",success=success,n=n,p_ns=n*dt,v_ns=v,wall=end,
+                emit(dict(event="terminal",success=success,n=n,p_ns=p,v_ns=v,wait_ns=waits,wall=end,
                           remaining=len(active),pending=pending[0]["rid"] if pending else None))
                 if pending is not None:
                     take(pending,True)

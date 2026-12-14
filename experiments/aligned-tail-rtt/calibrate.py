@@ -13,7 +13,7 @@ def calculate(profile,scope,items):
         check(type(s["max_rtt_ns"]) is int and s["max_rtt_ns"]>0 and s["issued"]>0,"invalid maximum")
         maxima[uid] = dict(max_ns=s["max_rtt_ns"],count=s["issued"],log_sha=row["files"]["requests.csv"])
     check(set(maxima)==set(trials(scope)),"incomplete calibration")
-    return dict(schema="sync-max-v2",scope=scope,profile=digest(profile),episodes=maxima,
+    return dict(schema="sync-max-v3",scope=scope,profile=digest(profile),episodes=maxima,
                 R_ns=[sum(v["max_ns"] for v in maxima.values()),len(maxima)],factor=[3,2])
 
 

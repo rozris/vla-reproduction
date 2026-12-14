@@ -25,6 +25,20 @@ class PeriodWorld(Physics):
         self.control_origin = self.core.cur_time
         self.actions = 0
 
+    def snapshot(self):
+        # Read endpoint kinematics only on the same scratch MjData used by capture.
+        before, data = self.synchronized_data()
+        site = self.robot.eef_site_id
+        fields = dict(qpos=data.qpos, qvel=data.qvel, eef=data.site_xpos[site],
+                      eef_rotation=data.site_xmat[site], gripper=data.qpos[self.robot._ref_gripper_joint_pos_indexes])
+        for name, idx in self.objects.items():
+            fields["object/"+name+"/pos"] = data.xpos[idx]
+            fields["object/"+name+"/quat"] = data.xquat[idx]
+        import numpy as np
+        check(np.array_equal(before,self.integration()),"telemetry changed live state")
+        check(all(x.dtype==np.float64 and np.isfinite(x).all() for x in fields.values()),"state dtype/value")
+        return {k:v.tolist() for k,v in fields.items()}
+
     def apply(self, action, q):
         ctrl = self.robot.controller
         dt = self.core.control_timestep
@@ -59,4 +73,4 @@ class PeriodWorld(Physics):
         check(counters==dict(ticks=q,commands=1,goals=1) and (not self.core.done or success)
               and abs(elapsed-self.actions*q*TICK)<=200 and
               abs((self.core.cur_time-self.control_origin)*1e9-elapsed)<=200,"control/physics divergence")
-        return bool(success), dict(**counters,delta_ns=round((self.data.time-before)*1e9),elapsed_ns=elapsed)
+        return bool(success), dict(**counters,delta_ns=round((self.data.time-before)*1e9),elapsed_ns=elapsed,state=self.snapshot())
