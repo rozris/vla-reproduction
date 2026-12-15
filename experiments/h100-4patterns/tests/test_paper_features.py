@@ -361,7 +361,9 @@ class CompileTests(unittest.TestCase):
         from beyond_eval.serving.server import make_handler
         from beyond_eval.serving.client import RemoteInferenceWorker
         from websockets.sync.server import serve
-        backend = SimpleNamespace()
+        backend = SimpleNamespace(
+            cfg=SimpleNamespace(unnorm_key='libero_spatial_no_noops')
+        )
         seed_calls = []
         param = SimpleNamespace(dtype='fixture')
         part = SimpleNamespace(parameters=lambda:iter([param]))
@@ -422,6 +424,7 @@ class CompileTests(unittest.TestCase):
             self.assertEqual(fake_tf.config.set_visible_devices.call_count, 2)
             compiled = json.loads((root/'on/policy_metadata.json').read_text())
             self.assertEqual(compiled['compile_mode'], 'max-autotune')
+            self.assertEqual(compiled['unnorm_key'], 'libero_spatial_no_noops')
             self.assertEqual(compiled['prewarm_prompt_count'], 2)
             self.assertEqual(compiled['protocol_version'], VERSION)
             self.assertEqual(fake_torch.compile.call_count, 2)
@@ -431,6 +434,7 @@ class CompileTests(unittest.TestCase):
             m = json.loads((out/'policy_metadata.json').read_text())
             self.assertEqual(m['checkpoint_revision'], 'a'*40)
             self.assertEqual(m['compilation'], 'disabled')
+            self.assertEqual(m['unnorm_key'], 'libero_spatial_no_noops')
             self.assertIn('numeric_settings', m)
             with serve(make_handler(backend, m), '127.0.0.1', 0, compression=None) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
