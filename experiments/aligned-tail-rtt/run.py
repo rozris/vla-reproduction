@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
-from tail_spec import (K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
+from tail_spec import (GO, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
                        encode, load_plan, make_plan, publish, read, sha, trials)
 
 BASE = Path.home()/"vla-reproduction"
@@ -92,8 +92,14 @@ def open_trial(folder,plan,uid,ready,world,language,renderer,load):
     seed = trial_seed(profile,uid)
     cfg = dict(id=uid,measurement=plan["measurement_id"],initial=profile["initial"][uid],
                language=language,server=ready,renderer=renderer,load=load,seed=seed)
+    if plan["schema"]==GO:
+        task = profile["tasks"][uid.split("/")[0]]
+        check(task["language"]==language,"instruction drift")
+        cfg.update(suite=profile["suite"],task=task)
     publish(folder/"configuration.json",cfg)
     init = dict(identity=ready["identity"],seed=seed,session=folder.name,language=language)
+    if plan["schema"]==GO:
+        init.update(suite=profile["suite"],uid=uid)
     options = {"proxy":None} if int(version("websockets").split(".")[0])>=15 else {}
     with connect("ws://127.0.0.1:"+str(ready["port"]),open_timeout=15,close_timeout=5,
                  max_size=MAX_BYTES,compression=None,**options) as ws:
@@ -135,7 +141,10 @@ def execute(root,plan,uid,ready):
                     host_load=os.getloadavg())
     try:
         t,i = map(int,uid.split("/"))
-        suite = benchmark.get_benchmark_dict()[SUITE]()
+        name = plan["profile"]["suite"]
+        suite = benchmark.get_benchmark_dict()[name]()
+        if plan["schema"]==GO:
+            check(task_identity(suite.get_task(t),name)==plan["profile"]["tasks"][str(t)],"task definition drift")
         initial = suite.get_task_init_states(t)[i]
         check(state_hash(initial)==plan["profile"]["initial"][uid],"initial state drift")
         random.seed(7)
@@ -143,6 +152,8 @@ def execute(root,plan,uid,ready):
         env,language = create_libero_env(suite.get_task(t),resolution=256)
         stabilize(env,initial)
         world = PeriodWorld(env,plan["condition"]["physics_ticks"])
+        if plan["schema"]==GO:
+            check(world.core.horizon>world.core.timestep+plan["profile"]["budget"],"insufficient env horizon")
         open_trial(folder,plan,uid,ready,world,language,hw.active_display.current(world),monitor())
         publish(folder/"end-load.json",monitor())
         env.close()
@@ -184,6 +195,9 @@ def worker(session):
             time.sleep(.5)
         ready = read(session/"ready.json")
         check(ready["proof"]["profile"]==digest(profile),"model profile")
+        if plan["schema"]==GO:
+            from go_assets import ready_binding
+            ready_binding(profile,ready["proof"])
         elapsed = []
         for uid in lease["pending"]:
             if stopped(root) or time.time()+90+max(elapsed[-5:],default=120)>=end:break
@@ -225,7 +239,7 @@ def summarize(root,plan,results):
     summary = dict(measurement=plan["measurement_id"],condition=plan["condition"],scope=plan["scope"],
                    valid=len(rows),planned=len(plan["trials"]),provisional=bool(missing),missing=missing,
                    invalid_attempts=invalid,incomplete_attempts=unfinished,retries=sum(n-1 for n in counts.values()),
-                   calibration_sha=plan["calibration_sha"],budget_ns=220*plan["condition"]["physics_period_ns"])
+                   calibration_sha=plan["calibration_sha"],budget_ns=budget_for(plan["condition"])*plan["condition"]["physics_period_ns"])
     if rows:
         summary["success_rate"] = statistics.mean(int(r["success"]) for r in rows)
         summary["budget_rate"] = statistics.mean(int(r["budget_hit"]) for r in rows)
@@ -259,7 +273,13 @@ def launch(a):
     root = a.out.resolve()
     with (RUNS/f".pi-k8-{a.gpu_index}.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        p = profile_for(a)
+        if hasattr(a,"go_profile"):
+            from go_assets import inspect_group
+            p = a.go_profile
+            check(p["experiment"]==GO and hw.discover(a.gpu_index,p["device"]["uuid"])==p["device"]
+                  and sha(a.assets)==p["assets_sha"] and p["load"]==a.load_tag,"GO allocation or ledger drift")
+        else:
+            p = profile_for(a)
         hw.oft_active(RUNS,p["device"])
         plan = make_plan(p,a.scope,a.mode,a.period_mode,a.overlap_pct,a.calibration)
         if (root.parent.parent/"sweep.json").exists() and a.mode!="sync":
@@ -276,6 +296,9 @@ def launch(a):
             pending = [x for x in plan["trials"] if x not in committed]
             if pending:
                 check(not stopped(root),"STOP set")
+                if plan["schema"]==GO:
+                    entry = read(a.assets)["groups"][p["suite"]+"__"+p["model"]]
+                    check(inspect_group(p["suite"],p["model"],entry)==entry,"GO assets changed")
                 session = root/"sessions"/uuid.uuid4().hex
                 session.mkdir()
                 publish(session/"profile.json",p)

@@ -5,7 +5,7 @@ import math
 import json
 import statistics
 import numpy as np
-from tail_spec import K, CAL, CAL50, FIXED, SCHEMA, BUDGET, SUITE, TICK, check, digest, read, sha, publish
+from tail_spec import K, CAL, CAL50, FIXED, SCHEMA, GO, budget_for, SUITE, TICK, check, digest, read, sha, publish
 
 
 def clocks(c):
@@ -30,13 +30,22 @@ def clocks(c):
 
 def calibration_binding(plan):
     c = plan["condition"]
-    check(plan["schema"]==SCHEMA,"v3 audit required")
+    check(plan["schema"] in (SCHEMA,GO),"unknown audit schema")
+    if plan["schema"]==GO:
+        from tail_spec import validate_profile,go_trials
+        profile = plan["profile"]
+        validate_profile(profile,plan["scope"])
+        check(plan["trials"]==go_trials(plan["scope"]) and c["suite"]==profile["suite"] and
+              c["model"]==profile["model"] and budget_for(c)==profile["budget"],"GO plan binding")
     path = plan["calibration_path"]
     if c["period_mode"]==FIXED:
         check(path is None and plan["calibration_sha"] is None,"unexpected calibration")
         return
     check(path and sha(path)==plan["calibration_sha"],"calibration hash")
     cal = read(path)
+    if plan["schema"]==GO:
+        check(cal["schema"]=="go_b_v1.sync-max" and cal["suite"]==c["suite"] and
+              cal["model"]==c["model"] and cal["trials"]==plan["trials"],"calibration group")
     maxima = [entry["max_ns"] for entry in cal["episodes"].values()]
     check(cal["profile"]==digest(plan["profile"]) and cal["scope"]==plan["scope"] and
           set(cal["episodes"])==set(plan["trials"]) and all(type(x) is int and x>0 for x in maxima)
@@ -53,6 +62,7 @@ def replay(c,events):
         check(event and event["event"]==kind,"event order: expected "+kind)
         return event
 
+    budget = budget_for(c)
     ctrl,phys = clocks(c)
     k,lead,q = c["K"], c["L"], phys//TICK
     d = k-lead
@@ -95,7 +105,7 @@ def replay(c,events):
         check(e["send"]<=r["server_begin"]<=r["server_end"]<=e["received"],"loopback server timing")
         return e["taken"]
 
-    for n in range(BUDGET):
+    for n in range(budget):
         if not lead and n%k==0:
             wall = submit(n)
         if lead and n==0:
@@ -145,7 +155,7 @@ def replay(c,events):
     summary = dict(success=terminal["success"],N=n,P_ns=n*phys,V_ns=v,W_ns=terminal["wall"]-start,
                    drain_ns=closed-terminal["wall"],wait_ns=waits,issued=len(requests),
                    first_wait_ns=requests[0]["wait_ns"],later_wait_ns=waits-requests[0]["wait_ns"],
-                   generated=k*len(requests),applied=n,budget_hit=n==BUDGET,
+                   generated=k*len(requests),applied=n,budget_hit=n==budget,
                    max_abs_error_p_ns=max(abs(a["error_p_ns"]) for a in actions),
                    mean_error_v_ns=statistics.mean(a["error_v_ns"] for a in actions),
                    max_abs_clock_error_ns=max(abs(a["elapsed_ns"]-(i+1)*phys) for i,a in enumerate(actions)),installed=installed,
@@ -159,7 +169,7 @@ def replay(c,events):
     return summary,requests,actions
 
 
-def payload(root,model,rid,ev,init,prior):
+def payload(root,model,rid,ev,init,prior,proof=None):
     from beyond_eval.serving.protocol import unpack,decode_request
     from verify import reference_inputs
     from tail_spec import K
@@ -167,13 +177,21 @@ def payload(root,model,rid,ev,init,prior):
     f = root/f"wire-{rid}.npz"
     check(sha(f)==ev["sha256"],"changed packet")
     with np.load(f,allow_pickle=False) as z:
-        req,resp,proof = (z[name].tobytes() for name in ("request","response","trace_packet"))
+        req,resp,trace_packet = (z[name].tobytes() for name in ("request","response","trace_packet"))
     obs,meta = decode_request(req)
-    data = unpack(proof)
+    data = unpack(trace_packet)
     trace = json.loads(data["trace"].item())
     result = unpack(resp)
+    suite = init.get("suite",SUITE)
+    if suite!=SUITE:
+        check(trace["suite"]==result["suite"].item()==proof["suite"]==suite,"returned suite")
+        if model=="openvla_oft":
+            check(trace["signature"]["unnorm_key"]==proof["metadata"]["unnorm_key"]
+                  and trace["signature"]["do_sample"] is False
+                  and data["input/input_ids"].tolist()==proof["prompt_ids"][digest(init["language"])],
+                  "OFT prompt or normalization")
     check(trace["rid"]==meta["request_id"]==result["rid"].item()==rid and
-          meta["suite"]==SUITE and meta["task"]==trace["language"]==init["language"] and
+          meta["suite"]==suite and meta["task"]==trace["language"]==init["language"] and
           trace["session"]==init["session"] and trace["before"]==prior and trace["after"] and
           trace["request_sha"]==packet_hash(req) and trace["response_sha"]==packet_hash(resp)
           and ev["observation_sha"]==trace["request_sha"],"RPC binding")
@@ -228,6 +246,16 @@ def audit(root,plan,uid,*,create=False):
     hello = read(root/"handshake.json")
     init = hello["init"]
     proof = cfg["server"]["proof"]
+    if plan["schema"]==GO:
+        from go_assets import ready_binding
+        ready_binding(profile,proof)
+        task = profile["tasks"][uid.split("/")[0]]
+        check(init["suite"]==hello["hello"]["suite"]==cfg["suite"]==profile["suite"]
+              and init["uid"]==uid and cfg["language"]==task["language"] and cfg["task"]==task,
+              "GO trial suite/task mismatch")
+        summary["generation_efficiency"] = summary["generated"]*plan["condition"]["control_period_ns"]/summary["V_ns"]
+    else:
+        check(init.get("suite",SUITE)==SUITE,"foreign suite")
     check(init["identity"]==hello["hello"]["identity"]==cfg["server"]["identity"]==digest(proof)
           and proof["profile"]==digest(profile) and proof["cuda"]["device"]==profile["device"] and
           cfg["renderer"]["cuda"]["device"]==profile["device"] and cfg["renderer"]["current"] and
@@ -248,11 +276,11 @@ def audit(root,plan,uid,*,create=False):
     warm = read(root/"warmup.json")
     check([r["rid"] for r in warm]==[-1,0],"warmup count")
     for r in warm:
-        _,prior = payload(root,profile["model"],r["rid"],r["evidence"],init,prior)
+        _,prior = payload(root,profile["model"],r["rid"],r["evidence"],init,prior,proof)
     prior = first
     chunks = {}
     for r in req:
-        chunks[r["rid"]],prior = payload(root,profile["model"],r["rid"],r["evidence"],init,prior)
+        chunks[r["rid"]],prior = payload(root,profile["model"],r["rid"],r["evidence"],init,prior,proof)
     check(len(list(root.glob("wire-*.npz")))==len(req)+2,"unaccounted response")
     for a in actions:
         check(np.array_equal(a["action"],chunks[a["rid"]][a["index"]]),"applied command")
@@ -276,7 +304,12 @@ def trial_seed(profile,uid):
     model = profile["model"]
     c = dict(model=model,task=t,trial=i,H=profile["K"],K=profile["K"])
     pins = profile["pins"]
-    return sampling(c,profile["initial"][uid],pins["checkpoint"],pins["sampling"])["seed"]
+    record = sampling(c,profile["initial"][uid],pins["checkpoint"],pins["sampling"])
+    if profile.get("experiment")==GO and model=="pi05":
+        from design import digest as sampling_digest
+        group = dict(record["group"],suite=profile["suite"])
+        return int(sampling_digest(group)[:8],16)
+    return record["seed"]
 
 
 def done(root,plan):

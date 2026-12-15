@@ -1,5 +1,7 @@
 # Aligned Tail と実測 RTT（LIBERO-Spatial）
 
+Goal・Objectの追加実験は [方式BのH100手順](GO_JA.md) を使用してください。以下のコマンドはSpatial専用です。
+
 基準は `experiments/aligned-tail-rtt-20261214` の `5aa72689aec38fd2268637d0f73ce308e84a3196`。新規ブランチでは測定ID、校正、台帳をv3として分離する。v2の28件はstep後の状態証跡とrevisionが異なるため、元の固定SHAで読み取り専用のまま保持し、v3 Smokeを40件取り直す。結果を移植したり、旧出力先で再開したりしない。
 
 参照は [Beyond LLM Serving](https://arxiv.org/abs/2610.05062) の図2・11、表2・7、式(4)・(5)。先頭破棄、待機中の物理停止、2 ms格子、方式A/Bは本研究の比較規則。著者実装がどちらに相当するかは未確定。

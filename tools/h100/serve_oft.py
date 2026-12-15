@@ -18,6 +18,7 @@ def main():
     p.add_argument('--manifest', type=Path, required=True)
     p.add_argument('--output-dir', type=Path, required=True)
     p.add_argument('--precision', choices=('4bit', 'bf16'), default='4bit')
+    p.add_argument('--suite', choices=('libero_spatial','libero_goal','libero_object'), default='libero_spatial')
     p.add_argument('--seed', type=int, default=7)
     p.add_argument('--host', default='127.0.0.1')
     p.add_argument('--port', type=int, default=8000)
@@ -56,7 +57,7 @@ def main():
     from beyond_eval.serving.server import serve
     # Match the existing local evaluator's seed and cuDNN policy.
     set_seed_everywhere(args.seed)
-    backend = OpenVLA(SimpleNamespace(checkpoint=str(checkpoint), suite='libero_spatial',
+    backend = OpenVLA(SimpleNamespace(checkpoint=str(checkpoint), suite=args.suite,
         load_in_4bit=args.precision == '4bit', seed=args.seed))
     backend.synchronize = torch.cuda.synchronize
     torch.cuda.synchronize()
@@ -69,7 +70,7 @@ def main():
     quantization = getattr(model.config, 'quantization_config', None)
     if hasattr(quantization, 'to_dict'): quantization = quantization.to_dict()
     metadata = dict(protocol_version=VERSION, action_space=ACTION_SPACE,
-        model='openvla_oft', suite='libero_spatial', checkpoint=str(checkpoint), chunk_size=8,
+        model='openvla_oft', suite=args.suite, checkpoint=str(checkpoint), chunk_size=8,
         denoising_steps=None, load_in_4bit=actual_4bit, seed=args.seed, device=cuda['gpu_name'],
         precision=args.precision, quantization_config=quantization, unnorm_key=backend.cfg.unnorm_key,
         python_hash_seed_at_start=hash_seed_at_start,
@@ -93,6 +94,12 @@ def main():
             for f in checkpoint.rglob('*') if f.is_file() and f.suffix in ('.json', '.py')},
         server_instance=str(uuid.uuid4()), cuda=cuda, runtime_inventory=inventory(),
         execution=execution(), model_load_peak_allocated_bytes=torch.cuda.max_memory_allocated())
+    if args.suite != 'libero_spatial':
+        key = args.suite if args.suite in model.norm_stats else args.suite+'_no_noops'
+        if backend.cfg.unnorm_key != key or manifest["model_id"] != "moojink/openvla-7b-oft-finetuned-"+args.suite.replace("_","-"):
+            raise ValueError("wrong OFT suite/normalization")
+        stats = json.dumps(model.norm_stats[key],sort_keys=True,allow_nan=False,separators=(",",":")).encode()
+        metadata["statistics_sha"] = hashlib.sha256(stats).hexdigest()
     metadata['contract_sha256'] = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()
     write_new(args.output_dir / 'policy_metadata.json', metadata)
     if args.observation:

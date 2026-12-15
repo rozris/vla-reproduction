@@ -3,7 +3,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter_ns as now
 import numpy as np
-from tail_spec import BUDGET, TICK, check
+from tail_spec import budget_for, TICK, check
 
 
 def freeze(obs):
@@ -14,6 +14,7 @@ def freeze(obs):
 
 
 def evaluate(c, capture, rpc, apply, emit, *, timeout=240):
+    budget = budget_for(c)
     k, lead = c["K"], c["L"]
     control, physical, ticks = c["control_period_ns"], c["physics_period_ns"], c["physics_ticks"]
     check(control and physical==ticks*TICK, "unknown or inconsistent clocks")
@@ -87,7 +88,7 @@ def evaluate(c, capture, rpc, apply, emit, *, timeout=240):
             n += 1
             p += physical
             v += control
-            if success or n==BUDGET:
+            if success or n==budget:
                 emit(dict(event="terminal",success=success,n=n,p_ns=p,v_ns=v,wait_ns=waits,wall=end,
                           remaining=len(active),pending=pending[0]["rid"] if pending else None))
                 if pending is not None:

@@ -107,18 +107,94 @@ def make_plan(profile, scope, mode, period, p, cal_file=None):
         from calibrate import verified
         calibration = verified(cal_file,profile,scope)
         check(pin==sha(cal_file),"calibration changed during verification")
-    c = condition(profile["model"],mode,period,p,calibration)
-    body = dict(schema=SCHEMA,profile=profile,scope=scope,condition=c,
-                trials=trials(scope),calibration_sha=pin,
+    go = profile.get("experiment")==GO
+    if go:
+        validate_profile(profile,scope)
+        c = go_condition(profile["suite"],profile["model"],mode,period,p,calibration)
+    else:
+        check(profile.get("suite",SUITE)==SUITE and "experiment" not in profile,"foreign profile")
+        c = condition(profile["model"],mode,period,p,calibration)
+    body = dict(schema=GO if go else SCHEMA,profile=profile,scope=scope,condition=c,
+                trials=go_trials(scope) if go else trials(scope),calibration_sha=pin,
                 calibration_path=str(cal_file.resolve()) if cal_file else None)
     return dict(body,measurement_id=digest({k:v for k,v in body.items() if k!="calibration_path"}))
 
 
 def load_plan(root):
     plan = read(root/"plan.json")
-    check(plan["schema"]==SCHEMA,"legacy plan is read-only; use its original revision")
+    check(plan["schema"] in (SCHEMA,GO),"legacy plan is read-only; use its original revision")
     c = plan["condition"]
     file = plan["calibration_path"]
     check(plan==make_plan(plan["profile"],plan["scope"],c["mode"],c["period_mode"],c["p"],
                           Path(file) if file else None),"plan or calibration changed")
     return plan
+
+
+GO = "go_b_v1"
+SUITES = {"libero_goal":300, "libero_object":280}
+
+
+def go_trials(scope):
+    check(scope in ("smoke","pilot"),"invalid GO scope")
+    return trials("smoke") if scope=="smoke" else [f"{t}/{i}" for t in range(10) for i in range(5)]
+
+
+def go_condition(suite,model,mode,period,p,calibration=None,*,preview=False):
+    check(suite in SUITES and ((mode,period,p)==("sync",FIXED,0) or
+          (mode=="aligned_tail" and period==CAL50 and p in (10,50))),"unsupported GO condition")
+    c = condition(model,mode,period,p,calibration,preview=preview)
+    return dict(c,suite=suite,budget=SUITES[suite],experiment=GO)
+
+
+def budget_for(c):
+    if "experiment" not in c:
+        check("suite" not in c and "budget" not in c,"unexpected Spatial override")
+        return BUDGET
+    check(c["experiment"]==GO and c["suite"] in SUITES and c["budget"]==SUITES[c["suite"]]
+          and (c["mode"],c["period_mode"],c["p"]) in
+          (("sync",FIXED,0),("aligned_tail",CAL50,10),("aligned_tail",CAL50,50)),"GO contract")
+    return c["budget"]
+
+
+def go_tasks(suite,scope):
+    from contextlib import redirect_stdout
+    from libero.libero import benchmark
+    from physics import digest as state_hash
+    ids = go_trials(scope)
+    check(suite in SUITES,"unexpected benchmark")
+    with redirect_stdout(sys.stderr):
+        bench = benchmark.get_benchmark_dict()[suite](task_order_index=0)
+    tasks,initial = {},{}
+    for t in sorted({int(uid.split("/")[0]) for uid in ids}):
+        tasks[str(t)] = task_identity(bench.get_task(t),suite)
+        states = bench.get_task_init_states(t)
+        for uid in ids:
+            task,i = map(int,uid.split("/"))
+            if task==t:
+                check(i<len(states),"missing initial state "+uid)
+                initial[uid] = state_hash(states[i])
+    return dict(tasks=tasks,initial=initial)
+
+
+def task_identity(task,suite):
+    from libero.libero import get_libero_path
+    check(task.problem_folder==suite and task.language and task.name,"task identity")
+    bddl = Path(get_libero_path("bddl_files"))/suite/task.bddl_file
+    initial = Path(get_libero_path("init_states"))/suite/task.init_states_file
+    return dict(name=task.name,language=task.language,language_sha=digest(task.language),
+                bddl=task.bddl_file,bddl_sha=sha(bddl),states=task.init_states_file,states_sha=sha(initial))
+
+
+def validate_profile(profile,scope):
+    suite,model = profile["suite"],profile["model"]
+    ids = go_trials(scope)
+    check(profile["experiment"]==GO and profile["scope"]==scope and profile["budget"]==SUITES[suite]
+          and profile["K"]==K[model] and profile["seed"]==7 and profile["env_seed"]==0
+          and profile["resolution"]==256 and profile["warmups"]==2 and profile["stabilize"]==10
+          and profile["reset_after_warmup"] is True and profile["tick_ns"]==TICK
+          and profile["precision"]=="bf16" and set(profile["initial"])==set(ids)
+          and set(profile["tasks"])=={uid.split("/")[0] for uid in ids},"GO profile")
+    for task in profile["tasks"].values():
+        check(task["language_sha"]==digest(task["language"]),"language digest")
+    from go_assets import validate_binding
+    validate_binding(profile)

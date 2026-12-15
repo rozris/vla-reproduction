@@ -1,7 +1,7 @@
 """Derive calibration exclusively from complete, independently audited sync trials."""
 import argparse
 from pathlib import Path
-from tail_spec import check,digest,load_plan,read,sha,publish,trials,FIXED
+from tail_spec import GO,go_trials,check,digest,load_plan,read,sha,publish,trials,FIXED
 
 
 def calculate(profile,scope,items):
@@ -12,9 +12,14 @@ def calculate(profile,scope,items):
         s = row["summary"]
         check(type(s["max_rtt_ns"]) is int and s["max_rtt_ns"]>0 and s["issued"]>0,"invalid maximum")
         maxima[uid] = dict(max_ns=s["max_rtt_ns"],count=s["issued"],log_sha=row["files"]["requests.csv"])
-    check(set(maxima)==set(trials(scope)),"incomplete calibration")
-    return dict(schema="sync-max-v3",scope=scope,profile=digest(profile),episodes=maxima,
+    go = profile.get("experiment")==GO
+    ids = go_trials(scope) if go else trials(scope)
+    check(set(maxima)==set(ids),"incomplete calibration")
+    result = dict(schema="sync-max-v3",scope=scope,profile=digest(profile),episodes=maxima,
                 R_ns=[sum(v["max_ns"] for v in maxima.values()),len(maxima)],factor=[3,2])
+    if go:
+        result.update(schema="go_b_v1.sync-max",suite=profile["suite"],model=profile["model"],trials=ids)
+    return result
 
 
 def build(root):
