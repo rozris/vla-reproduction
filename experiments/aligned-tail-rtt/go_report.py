@@ -3,7 +3,7 @@ import json
 from statistics import mean
 from comparison import csv_rows
 from go_sweep import calibration, check_header, condition_plan, row
-from tail_spec import GO_PLAN, FOUR_PLAN, check, publish, read, sha
+from tail_spec import GO_PLAN, ENERGY_PLAN, FOUR_SCHEMAS, check, publish, read, sha
 from tail_audit import done,trial_seed
 
 
@@ -41,7 +41,7 @@ def pair_stats(groups):
 
 def tables(scope,profiles,results,cals,history,layout=GO_PLAN):
     ids = layout.trials(scope)
-    name = "quartets" if layout is FOUR_PLAN else "triples"
+    name = "quartets" if layout.schema in FOUR_SCHEMAS else "triples"
     check(set(profiles)==set(layout.groups) and set(cals)<=set(layout.groups) and
           all(key in layout.groups and p in layout.folders for key,p in results),"foreign results")
     data = {k:[] for k in ("summary","tasks","trials","paired","comparisons","calibrations","load")}
@@ -120,6 +120,9 @@ def tables(scope,profiles,results,cals,history,layout=GO_PLAN):
                     sync_complete=sync,b_complete=b,complete=sync and b and paired==goal,
                     **{k:sum(x.get(k,0) for x in data["summary"]) for k in
                        ("invalid_attempts","incomplete_attempts","retries")})
+    if layout is ENERGY_PLAN:
+        from energy_report import enrich
+        enrich(data,coverage,profiles,results)
     return data,coverage
 
 
@@ -158,6 +161,8 @@ def report(out,scope,analysis,layout=GO_PLAN):
                 cfg = read(folder/"configuration.json")
                 results[key,p][uid] = dict(summary=result["summary"],attempt=folder.name,seed=cfg["seed"],
                     initial=cfg["initial"],loads=dict(before=cfg["load"],after=read(folder/"end-load.json")))
+                if layout is ENERGY_PLAN:
+                    results[key,p][uid]["energy"] = result["energy"]
     data,coverage = tables(scope,profiles,results,cals,history,layout)
     if analysis:
         dest = analysis.resolve()
@@ -167,3 +172,4 @@ def report(out,scope,analysis,layout=GO_PLAN):
             with (dest/(name+".csv")).open("x") as stream:csv_rows(stream,rows)
         publish(dest/"coverage.json",coverage)
     print(json.dumps(coverage))
+    return data,coverage

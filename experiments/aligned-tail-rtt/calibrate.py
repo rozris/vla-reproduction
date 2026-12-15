@@ -1,7 +1,7 @@
 """Derive calibration exclusively from complete, independently audited sync trials."""
 import argparse
 from pathlib import Path
-from tail_spec import DESIGNS,check,digest,load_plan,read,sha,publish,trials,FIXED
+from tail_spec import ENERGY,DESIGNS,check,digest,load_plan,read,sha,publish,trials,FIXED
 
 
 def calculate(profile,scope,items):
@@ -19,6 +19,8 @@ def calculate(profile,scope,items):
                 R_ns=[sum(v["max_ns"] for v in maxima.values()),len(maxima)],factor=[3,2])
     if layout:
         result.update(schema=layout.schema+".sync-max",suite=profile["suite"],model=profile["model"],trials=ids)
+    if profile.get("experiment")==ENERGY:
+        result["energy"] = profile["energy"]
     return result
 
 

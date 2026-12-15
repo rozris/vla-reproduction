@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
-from tail_spec import (DESIGNS, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
+from tail_spec import (ENERGY, DESIGNS, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
                        encode, load_plan, make_plan, publish, read, sha, trials)
 
 BASE = Path.home()/"vla-reproduction"
@@ -104,18 +104,22 @@ def open_trial(folder,plan,uid,ready,world,language,renderer,load):
     with connect("ws://127.0.0.1:"+str(ready["port"]),open_timeout=15,close_timeout=5,
                  max_size=MAX_BYTES,compression=None,**options) as ws:
         client = Client(ws,folder,profile["model"],init)
-        warm = []
-        observation = world.capture()
-        for i in (-1,0):
-            r = client(i,observation)
-            r.pop("actions")
-            warm.append(r)
-        publish(folder/"warmup.json",warm)
-        with (folder/"events.jsonl").open("xb") as stream:
-            def emit(event):
-                stream.write(encode(event)+b"\n")
-                stream.flush()
-            evaluate(plan["condition"],world.capture,client,world.apply,emit,timeout=2*TIMEOUT+10)
+        from board_energy import record, save_trial
+        with record(profile) as trace:
+            warm = []
+            observation = world.capture()
+            for i in (-1,0):
+                r = client(i,observation)
+                r.pop("actions")
+                warm.append(r)
+            publish(folder/"warmup.json",warm)
+            with (folder/"events.jsonl").open("xb") as stream:
+                def emit(event):
+                    stream.write(encode(event)+b"\n")
+                    stream.flush()
+                evaluate(plan["condition"],world.capture,client,world.apply,emit,timeout=2*TIMEOUT+10)
+        if plan["schema"]==ENERGY:
+            save_trial(folder,profile,trace)
 
 
 def execute(root,plan,uid,ready):
@@ -133,7 +137,7 @@ def execute(root,plan,uid,ready):
     index = plan["profile"]["device"]["index"]
     def monitor():
         try:
-            watts = float(query("--query-gpu=power.draw",index=index))
+            watts = None if plan["schema"]==ENERGY else float(query("--query-gpu=power.draw",index=index))
         except (ValueError,subprocess.CalledProcessError):
             watts = None
         return dict(utc_ns=time.time_ns(),wall_ns=time.perf_counter_ns(),power_w=watts,util_pct_mem_mib=query("--query-gpu=utilization.gpu,memory.used",index=index),
@@ -187,17 +191,24 @@ def worker(session):
     check(lease["plan"]==sha(root/"plan.json") and read(session/"profile.json")==profile and
           sha(profile["profile_file"])==profile["profile_sha"] and time.time()+120<end,"lease mismatch")
     hw.activate(profile["device"])
-    proc = start_model(session,profile)
+    from board_energy import record, save_load
+    proc = None
     try:
-        deadline = min(end-60,time.time()+1200)
-        while not (session/"ready.json").exists():
-            check(proc.poll() is None and time.time()<deadline,"model startup failed: "+str(session/"server.log"))
-            time.sleep(.5)
-        ready = read(session/"ready.json")
-        check(ready["proof"]["profile"]==digest(profile),"model profile")
-        if plan["schema"] in DESIGNS:
-            from go_assets import ready_binding
-            ready_binding(profile,ready["proof"])
+        with record(profile) as trace:
+            load_start = time.perf_counter_ns()
+            proc = start_model(session,profile)
+            deadline = min(end-60,time.time()+1200)
+            while not (session/"ready.json").exists():
+                check(proc.poll() is None and time.time()<deadline,"model startup failed: "+str(session/"server.log"))
+                time.sleep(.5)
+            ready = read(session/"ready.json")
+            check(ready["proof"]["profile"]==digest(profile),"model profile")
+            if plan["schema"] in DESIGNS:
+                from go_assets import ready_binding
+                ready_binding(profile,ready["proof"])
+            load_end = time.perf_counter_ns()
+        if plan["schema"]==ENERGY:
+            save_load(session,profile,trace,load_start,load_end,ready)
         elapsed = []
         for uid in lease["pending"]:
             if stopped(root) or time.time()+90+max(elapsed[-5:],default=120)>=end:break
@@ -206,7 +217,7 @@ def worker(session):
             execute(root,plan,uid,ready)
             elapsed.append(time.time()-start)
     finally:
-        if proc.poll() is None:
+        if proc is not None and proc.poll() is None:
             proc.terminate()
             try:proc.wait(timeout=10)
             except subprocess.TimeoutExpired:

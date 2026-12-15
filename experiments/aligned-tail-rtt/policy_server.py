@@ -6,7 +6,7 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from tail_spec import DESIGNS, FOUR, sha, ROOT, check, read, digest
+from tail_spec import DESIGNS, FOUR_SCHEMAS, sha, ROOT, check, read, digest
 import local_runtime
 import pi_device
 from tail_wire import listen
@@ -26,7 +26,7 @@ def oft(folder, spec):
               metadata["compilation"]=="disabled","OFT contract")
 
         def reset(seed):
-            check(seed in spec["trial_seeds"].values() if spec.get("experiment")==FOUR else seed==7,"OFT seed")
+            check(seed in spec["trial_seeds"].values() if spec.get("experiment") in FOUR_SCHEMAS else seed==7,"OFT seed")
             set_seed_everywhere(seed)
             def stamp():
                 return hashlib.sha256(torch.get_rng_state().numpy().tobytes()+
@@ -54,7 +54,7 @@ def oft(folder, spec):
                 "--gpu-authorized","--precision","bf16","--seed","7"]
     if spec.get("experiment") in DESIGNS:
         sys.argv.extend(["--suite",spec["suite"]])
-        if spec["experiment"]==FOUR:
+        if spec["experiment"] in FOUR_SCHEMAS:
             sys.argv.append("--verify-suite-stats")
     with patch.object(server,"serve",start):
         serve_oft.main()

@@ -5,7 +5,7 @@ import math
 import json
 import statistics
 import numpy as np
-from tail_spec import K, CAL, CAL50, FIXED, SCHEMA, DESIGNS, FOUR, independent_seed, budget_for, SUITE, TICK, check, digest, read, sha, publish
+from tail_spec import K, ENERGY, CAL, CAL50, FIXED, SCHEMA, DESIGNS, FOUR_SCHEMAS, independent_seed, budget_for, SUITE, TICK, check, digest, read, sha, publish
 
 
 def clocks(c):
@@ -38,6 +38,8 @@ def calibration_binding(plan):
         check(c["experiment"]==profile["experiment"]==plan["schema"],"plan namespace")
         check(plan["trials"]==DESIGNS[plan["schema"]].trials(plan["scope"]) and c["suite"]==profile["suite"] and
               c["model"]==profile["model"] and budget_for(c)==profile["budget"],"GO plan binding")
+    if plan["schema"]==ENERGY:
+        check(plan["energy"]==profile["energy"],"energy plan mismatch")
     path = plan["calibration_path"]
     if c["period_mode"]==FIXED:
         check(path is None and plan["calibration_sha"] is None,"unexpected calibration")
@@ -47,6 +49,8 @@ def calibration_binding(plan):
     if plan["schema"] in DESIGNS:
         check(cal["schema"]==plan["schema"]+".sync-max" and cal["suite"]==c["suite"] and
               cal["model"]==c["model"] and cal["trials"]==plan["trials"],"calibration group")
+    if plan["schema"]==ENERGY:
+        check(cal["energy"]==plan["energy"],"wrong energy calibration")
     maxima = [entry["max_ns"] for entry in cal["episodes"].values()]
     check(cal["profile"]==digest(plan["profile"]) and cal["scope"]==plan["scope"] and
           set(cal["episodes"])==set(plan["trials"]) and all(type(x) is int and x>0 for x in maxima)
@@ -244,7 +248,7 @@ def audit(root,plan,uid,*,create=False):
     profile = plan["profile"]
     check(cfg["id"]==uid and cfg["measurement"]==plan["measurement_id"] and
           profile["initial"][uid]==cfg["initial"] and cfg["seed"]==trial_seed(profile,uid),"trial binding")
-    if plan["schema"]==FOUR:
+    if plan["schema"] in FOUR_SCHEMAS:
         import hashlib
         task_id,trial_id = map(int,uid.split("/"))
         coordinate = ["sha256-json32-v1",7,profile["suite"],profile["model"],task_id,trial_id]
@@ -300,13 +304,16 @@ def audit(root,plan,uid,*,create=False):
     result = dict(id=uid,measurement=plan["measurement_id"],summary=summary,
                   files={p.name:sha(p) for p in root.iterdir() if p.name!="audit.json"},
                   status="PASS")
+    if plan["schema"]==ENERGY:
+        from energy_audit import audit_energy
+        result["energy"] = audit_energy(root,profile,cfg,events,warm,summary,req,actions)
     if create:publish(root/"audit.json",result)
     check(read(root/"audit.json")==result,"independent audit mismatch")
     return result
 
 
 def trial_seed(profile,uid):
-    if profile.get("experiment")==FOUR:
+    if profile.get("experiment") in FOUR_SCHEMAS:
         seed = independent_seed(profile,uid)
         check(profile["trial_seeds"][uid]==seed,"wrong trial seed")
         return seed

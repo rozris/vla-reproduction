@@ -69,6 +69,17 @@ def mock_launch(a):
     proof = proof_for(pr)
     token = digest(proof)
     k,m = pr["K"],pr["model"]
+    load = dict(identity=token)
+    if "energy" in pr and set(plan["trials"])-completed.keys():
+        import time
+        from board_energy import record,save_load
+        session = root/"sessions"/"mock"
+        session.mkdir(parents=True)
+        with record(pr) as trace:
+            begin = time.perf_counter_ns()
+            time.sleep(.001)
+            end = time.perf_counter_ns()
+        save_load(session,pr,trace,begin,end,load)
 
     def predict(obs,task):
         raw = np.full((k,7),-1.00805)
@@ -99,7 +110,7 @@ def mock_launch(a):
             worker = Thread(target=server.serve_forever,daemon=True)
             worker.start()
             try:
-                ready = dict(port=server.socket.getsockname()[1],identity=token,proof=proof)
+                ready = dict(port=server.socket.getsockname()[1],proof=proof,**load)
                 run.open_trial(folder,plan,uid,ready,World(),"move",dict(current=True,cuda=proof["cuda"]),{})
             finally:
                 server.shutdown()

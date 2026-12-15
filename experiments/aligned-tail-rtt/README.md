@@ -1,5 +1,7 @@
 # Aligned Tail と実測 RTT（LIBERO-Spatial）
 
+全4 SuiteでGPU電力を計測する場合とOFF対照には [エネルギー測定手順](ENERGY_JA.md) を使用してください。
+
 新規の全4 Suite（Spatial・Goal・Object・Long）は [libero4 方式Bの手順](LIBERO4_JA.md) を使用してください。
 
 Goal・Objectの追加実験は [方式BのH100手順](GO_JA.md) を使用してください。以下のコマンドはSpatial専用です。

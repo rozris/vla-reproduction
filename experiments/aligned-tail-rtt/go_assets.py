@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from tail_spec import (K, GO_PLAN, FOUR_PLAN, FOUR, SEED_RULE, independent_seed, HERE, ROOT, STAGE, ALL_SUITES,
+from tail_spec import (K, GO_PLAN, FOUR_PLAN, FOUR_SCHEMAS, SEED_RULE, independent_seed, HERE, ROOT, STAGE, ALL_SUITES,
                         check, digest, read, sha, publish)
 
 OFT, PI = "openvla_oft","pi05"
@@ -56,7 +56,7 @@ def inspect_oft(suite,path,layout=GO_PLAN):
     root = Path(data["snapshot"])
     check(root.is_absolute() and root.name==rev,"expected immutable HF snapshots/<revision>")
     inventory = {}
-    if layout is FOUR_PLAN:
+    if layout.schema in FOUR_SCHEMAS:
         for item in data["files"]:
             inventory[item["path"]] = [item["size"], item["lfs"]["sha256"] if item.get("lfs") else item["blob_id"]]
         check((rev,digest(inventory))==OFT_SOURCES[suite][:2],"wrong OFT revision or file inventory")
@@ -81,7 +81,7 @@ def inspect_oft(suite,path,layout=GO_PLAN):
     result = dict(model_id=data["model_id"],revision=rev,checkpoint=sha(path),files_sha=digest(hashes),
                 unnorm_key=key,statistics_sha=stats,statistics_file_sha=hashes["dataset_statistics.json"],
                 prompt_code_sha=sha(PROMPT))
-    if layout is FOUR_PLAN:
+    if layout.schema in FOUR_SCHEMAS:
         result["inventory_sha"] = digest(inventory)
         verify_source(suite,result)
     return result
@@ -143,7 +143,7 @@ def validate_binding(profile):
     suite,model = profile["suite"],profile["model"]
     check(a["checkpoint"]==profile["pins"]["checkpoint"] and a["statistics_sha"],"asset pins")
     if model==OFT:
-        if profile.get("experiment")==FOUR:verify_source(suite,a)
+        if profile.get("experiment") in FOUR_SCHEMAS:verify_source(suite,a)
         check(a["model_id"]==oft_id(suite) and a["unnorm_key"] in (suite,suite+"_no_noops")
               and profile["pins"]["normalization"]==a["statistics_sha"]
               and re.fullmatch("[0-9a-f]{40}",a["revision"]),"OFT asset binding")
@@ -176,7 +176,7 @@ def ready_binding(profile,proof):
 
 def check_all(path,scope,*,draft=False,layout=GO_PLAN):
     ledger = read(path)
-    check(ledger["schema"]==layout.schema+".assets","asset schema")
+    check(ledger["schema"]==(FOUR_PLAN.schema if layout.schema in FOUR_SCHEMAS else layout.schema)+".assets","asset schema")
     verified,errors = {},{}
     for suite in layout.budgets:
         for model in K:
@@ -196,7 +196,7 @@ def check_all(path,scope,*,draft=False,layout=GO_PLAN):
         errors["approval"] = "missing approved_by"
     if not draft and ledger["groups"].keys()!=layout.groups.keys():
         errors["groups"] = "wrong set of approved groups"
-    if layout is FOUR_PLAN:
+    if layout.schema in FOUR_SCHEMAS:
         if len({digest({k:v for k,v in entry.items() if k!="suite"})
                 for entry in verified.values() if entry["model"]==PI})>1:
             errors["pi05"] = "shared pi05_libero profile/asset mismatch"
@@ -215,7 +215,7 @@ def profile(entry,scope,device,revision,load,ledger_sha,tasks,layout=GO_PLAN):
                 websockets=[version("websockets"),entry["server_ws"]],load=load,policy="exclusive selected GPU",
                 seed=7,env_seed=0,warmups=2,reset_after_warmup=True,stabilize=10,resolution=256,
                 tick_ns=2_000_000,**tasks)
-    if layout is FOUR_PLAN:
+    if layout.schema in FOUR_SCHEMAS:
         result.update(transport="loopback websocket NPZ libero4 v1 no compression",
                       seed_rule=SEED_RULE,trial_seeds={uid:independent_seed(result,uid) for uid in layout.trials(scope)})
     return result

@@ -118,6 +118,8 @@ def make_plan(profile, scope, mode, period, p, cal_file=None):
     body = dict(schema=schema,profile=profile,scope=scope,condition=c,
                 trials=DESIGNS[schema].trials(scope) if go else trials(scope),calibration_sha=pin,
                 calibration_path=str(cal_file.resolve()) if cal_file else None)
+    if schema==ENERGY:
+        body["energy"] = profile["energy"]
     return dict(body,measurement_id=digest({k:v for k,v in body.items() if k!="calibration_path"}))
 
 
@@ -136,6 +138,8 @@ SUITES = {"libero_goal":300, "libero_object":280}
 
 
 FOUR = "libero4_b_v1"
+ENERGY = "libero4_b_energy_v1"
+FOUR_SCHEMAS = (FOUR, ENERGY)
 ALL_SUITES = {SUITE:220, **SUITES, "libero_10":520}
 SEED_RULE = "sha256-json32-v1"
 
@@ -166,7 +170,8 @@ class SuitePlan:
 
 GO_PLAN = SuitePlan(GO,SUITES,(10,50),{"pilot":5})
 FOUR_PLAN = SuitePlan(FOUR,ALL_SUITES,(10,25,50),{"trials5":5,"trials10":10,"trials30":30})
-DESIGNS = {d.schema:d for d in (GO_PLAN,FOUR_PLAN)}
+ENERGY_PLAN = SuitePlan(ENERGY, ALL_SUITES, FOUR_PLAN.levels, FOUR_PLAN.counts)
+DESIGNS = {d.schema:d for d in (GO_PLAN,FOUR_PLAN,ENERGY_PLAN)}
 go_trials = GO_PLAN.trials
 go_condition = GO_PLAN.condition
 
@@ -206,7 +211,7 @@ def go_tasks(suite,scope,layout=GO_PLAN):
             if task==t:
                 check(i<len(states),"missing initial state "+uid)
                 initial[uid] = state_hash(states[i])
-    if layout.schema==FOUR:
+    if layout.schema in FOUR_SCHEMAS:
         check_initial(initial)
     return dict(tasks=tasks,initial=initial)
 
@@ -239,10 +244,16 @@ def validate_profile(profile,scope):
           and profile["reset_after_warmup"] is True and profile["tick_ns"]==TICK
           and profile["precision"]=="bf16" and set(profile["initial"])==set(ids)
           and set(profile["tasks"])=={uid.split("/")[0] for uid in ids},"GO profile")
-    if layout.schema==FOUR:
+    if layout.schema in FOUR_SCHEMAS:
         check_initial(profile["initial"])
         check(profile["seed_rule"]==SEED_RULE and profile["trial_seeds"]==
               {uid:independent_seed(profile,uid) for uid in ids},"trial seed contract")
+    if layout.schema==ENERGY:
+        from board_energy import settings
+        cfg = profile["energy"]
+        check(cfg==settings(cfg["mode"],cfg["interval_ms"]),"invalid energy policy")
+    else:
+        check("energy" not in profile,"energy requires dedicated schema")
     for task in profile["tasks"].values():
         check(task["language_sha"]==digest(task["language"]),"language digest")
     from go_assets import validate_binding

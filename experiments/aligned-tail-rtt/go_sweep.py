@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 import time
-from tail_spec import (CAL50, FIXED, GO_PLAN, FOUR_PLAN, DESIGNS, K, ROOT, check, digest,
+from tail_spec import (CAL50, FIXED, GO_PLAN, ENERGY_PLAN, FOUR_SCHEMAS, DESIGNS, K, ROOT, check, digest,
                        go_tasks, load_plan, publish, read, sha, validate_profile)
 
 GROUPS = GO_PLAN.groups
@@ -40,12 +40,14 @@ def check_header(out,scope,layout=GO_PLAN):
         pr = profiles[key]
         validate_profile(pr,scope)
         check(pr["experiment"]==layout.schema and (pr["suite"],pr["model"])==(suite,model),"group mismatch")
+    if layout is ENERGY_PLAN:
+        check(len({digest(pr["energy"]) for pr in profiles.values()})==1,"mixed energy settings")
     for field in ("revision","device","assets_sha","load","transport","precision","server_sha"):
         check(len({digest(pr[field]) for pr in profiles.values()})==1,"mixed "+field)
     for suite in layout.budgets:
         a,b = [profiles[suite+"__"+m] for m in K]
         check(a["initial"]==b["initial"] and a["tasks"]==b["tasks"],"different initial states")
-    if layout is FOUR_PLAN:
+    if layout.schema in FOUR_SCHEMAS:
         seeds = [v for pr in profiles.values() for v in pr["trial_seeds"].values()]
         check(len(seeds)==len(set(seeds)),"model seed collision")
         for field in ("asset","pins","profile_sha"):
@@ -79,7 +81,7 @@ def calibration(group,profile,scope,*,create=False):
     return result,sha(path)
 
 
-def preview(out,scope,phase,layout=GO_PLAN):
+def preview(out,scope,phase,layout=GO_PLAN,energy=None):
     existing = (out/"sweep.json").exists()
     profiles = check_header(out,scope,layout) if existing else {}
     cals = {}
@@ -90,6 +92,8 @@ def preview(out,scope,phase,layout=GO_PLAN):
             cals[key] = calibration(out/key,profiles[key],scope)
         cal,pin = cals.get(key,(None,None)) if p else (None,None)
         c = row(key,p,cal,preview=True,layout=layout)
+        if layout is ENERGY_PLAN:
+            c["energy"] = energy
         n = len(layout.trials(scope))
         print(json.dumps(dict(**c,scope=scope,trials=n,out=str(out/key/layout.folders[p]),
                               calibration=str(path) if p else None,calibration_sha=pin,
@@ -136,6 +140,9 @@ def measure(args,out,layout=GO_PLAN):
     check(device["pci"]==bus,"allocation PCI")
     profiles = {key:profile(entries[key],args.scope,device,revision,args.load_tag,pin,states[s],layout)
                 for key,(s,m) in layout.groups.items()}
+    if layout is ENERGY_PLAN:
+        for pr in profiles.values():
+            pr["energy"] = args.energy_config
     if not args.resume:
         out.mkdir(parents=True)
         publish(out/"sweep.json",header(args.scope,profiles,layout))
@@ -193,9 +200,19 @@ def main(layout=GO_PLAN):
     parser.add_argument("--load-tag")
     parser.add_argument("--bytes",type=int)
     parser.add_argument("--reserve",type=int)
+    if layout is ENERGY_PLAN:
+        parser.add_argument("--energy",choices=("on","off"),required=True)
+        parser.add_argument("--interval-ms",type=int,default=50)
     args = parser.parse_args()
     out = args.out.resolve()
-    if args.dry_run:return preview(out,args.scope,args.phase,layout)
+    args.energy_config = None
+    if layout is ENERGY_PLAN:
+        from board_energy import settings
+        args.energy_config = settings(args.energy,args.interval_ms)
+        if (out/"sweep.json").exists():
+            profiles = check_header(out,args.scope,layout)
+            check(all(p["energy"]==args.energy_config for p in profiles.values()),"energy policy drift")
+    if args.dry_run:return preview(out,args.scope,args.phase,layout,args.energy_config)
     if args.report or args.analysis:
         from go_report import report
         return report(out,args.scope,args.analysis,layout)
