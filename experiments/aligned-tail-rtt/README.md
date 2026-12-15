@@ -1,5 +1,7 @@
 # Aligned Tail と実測 RTT（LIBERO-Spatial）
 
+Objectのキュー比較・2 GPU測定と旧Spatialの追加診断は [CAUSAL_JA.md](CAUSAL_JA.md) を参照してください。
+
 全4 SuiteでGPU電力を計測する場合とOFF対照には [エネルギー測定手順](ENERGY_JA.md) を使用してください。
 
 新規の全4 Suite（Spatial・Goal・Object・Long）は [libero4 方式Bの手順](LIBERO4_JA.md) を使用してください。

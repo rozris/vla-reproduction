@@ -5,7 +5,7 @@ import math
 import json
 import statistics
 import numpy as np
-from tail_spec import K, ENERGY, CAL, CAL50, FIXED, SCHEMA, DESIGNS, FOUR_SCHEMAS, independent_seed, budget_for, SUITE, TICK, check, digest, read, sha, publish
+from tail_spec import K, OBJECT_SCHEMAS, ENERGY, CAL, CAL50, FIXED, SCHEMA, DESIGNS, FOUR_SCHEMAS, independent_seed, budget_for, SUITE, TICK, check, digest, read, sha, publish
 
 
 def clocks(c):
@@ -232,7 +232,11 @@ def audit(root,plan,uid,*,create=False):
     check(not (root/"invalid.json").exists(),"invalid attempt")
     calibration_binding(plan)
     events = [json.loads(line) for line in (root/"events.jsonl").read_text().splitlines()]
-    summary,req,actions = replay(plan["condition"],events)
+    if plan["schema"] in OBJECT_SCHEMAS:
+        from object_audit import replay as diagnostic_replay
+        summary,req,actions = diagnostic_replay(plan["condition"],events)
+    else:
+        summary,req,actions = replay(plan["condition"],events)
     states = [a["state"] for a in actions]
     dims = {key:len(x) for key,x in states[0].items()}
     objects = {key[:-4] for key in dims if key.startswith("object/") and key.endswith("/pos")}
@@ -248,6 +252,9 @@ def audit(root,plan,uid,*,create=False):
     profile = plan["profile"]
     check(cfg["id"]==uid and cfg["measurement"]==plan["measurement_id"] and
           profile["initial"][uid]==cfg["initial"] and cfg["seed"]==trial_seed(profile,uid),"trial binding")
+    if plan["schema"] in OBJECT_SCHEMAS:
+        from object_audit import round_binding
+        round_binding(root,plan,cfg,summary,actions)
     if plan["schema"] in FOUR_SCHEMAS:
         import hashlib
         task_id,trial_id = map(int,uid.split("/"))

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
-from tail_spec import (ENERGY, DESIGNS, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
+from tail_spec import (OBJECT_SCHEMAS, ENERGY, DESIGNS, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
                        encode, load_plan, make_plan, publish, read, sha, trials)
 
 BASE = Path.home()/"vla-reproduction"
@@ -86,7 +86,10 @@ def open_trial(folder,plan,uid,ready,world,language,renderer,load):
     from websockets.sync.client import connect
     from tail_wire import Client, TIMEOUT, MAX_BYTES
     from tail_audit import trial_seed
-    from timeline import evaluate
+    if plan["schema"] in OBJECT_SCHEMAS:
+        from object_queue import evaluate
+    else:
+        from timeline import evaluate
     from importlib.metadata import version
     profile = plan["profile"]
     seed = trial_seed(profile,uid)
@@ -96,6 +99,9 @@ def open_trial(folder,plan,uid,ready,world,language,renderer,load):
         task = profile["tasks"][uid.split("/")[0]]
         check(task["language"]==language,"instruction drift")
         cfg.update(suite=profile["suite"],task=task)
+    if plan["schema"] in OBJECT_SCHEMAS:
+        stage = Path(os.environ["OBJECT_ROUND"])
+        cfg.update(round_id=stage.name,round_sha=sha(stage/"round.json"))
     publish(folder/"configuration.json",cfg)
     init = dict(identity=ready["identity"],seed=seed,session=folder.name,language=language)
     if plan["schema"] in DESIGNS:
@@ -155,7 +161,11 @@ def execute(root,plan,uid,ready):
         np.random.seed(7)
         env,language = create_libero_env(suite.get_task(t),resolution=256)
         stabilize(env,initial)
-        world = PeriodWorld(env,plan["condition"]["physics_ticks"])
+        if plan["schema"] in OBJECT_SCHEMAS:
+            from object_physics import ObjectWorld
+            world = ObjectWorld(env,plan["condition"]["physics_ticks"])
+        else:
+            world = PeriodWorld(env,plan["condition"]["physics_ticks"])
         if plan["schema"] in DESIGNS:
             check(world.core.horizon>world.core.timestep+plan["profile"]["budget"],"insufficient env horizon")
         open_trial(folder,plan,uid,ready,world,language,hw.active_display.current(world),monitor())
@@ -209,6 +219,9 @@ def worker(session):
             load_end = time.perf_counter_ns()
         if plan["schema"]==ENERGY:
             save_load(session,profile,trace,load_start,load_end,ready)
+        if plan["schema"] in OBJECT_SCHEMAS:
+            from object_process import model_ready
+            model_ready(profile)
         elapsed = []
         for uid in lease["pending"]:
             if stopped(root) or time.time()+90+max(elapsed[-5:],default=120)>=end:break
@@ -293,7 +306,7 @@ def launch(a):
             p = profile_for(a)
         hw.oft_active(RUNS,p["device"])
         plan = make_plan(p,a.scope,a.mode,a.period_mode,a.overlap_pct,a.calibration)
-        if (root.parent.parent/"sweep.json").exists() and a.mode!="sync":
+        if plan["schema"] not in OBJECT_SCHEMAS and (root.parent.parent/"sweep.json").exists() and a.mode!="sync":
             check(read(root.parent/"sync/plan.json")["profile"]==p,"different sync profile")
         if a.resume:
             check(read(root/"plan.json")==plan,"resume profile mismatch")
@@ -321,8 +334,13 @@ def launch(a):
                 env["PYTHONPATH"] = os.pathsep.join(map(str,[ROOT/"openvla-oft",ROOT/"LIBERO"]))
                 env["MEASUREMENT_PHASE"] = plan["scope"]+" "+root.name
                 used = disk_bytes(root)
+                if plan["schema"] in OBJECT_SCHEMAS:
+                    used = disk_bytes(root.parent.parent)
                 check(used<a.bytes and shutil.disk_usage(root).free>=a.reserve+a.bytes-used and
                       time.time()+240<end,"insufficient capacity or time")
+                if plan["schema"] in OBJECT_SCHEMAS:
+                    from object_process import ready_barrier
+                    ready_barrier(a,root,plan)
                 supervise([sys.executable,HERE/"run.py","--worker",session],env,p["device"]["uuid"],root,
                           a.reserve,end-time.time()-30,a.bytes,device=p["device"])
             result = report(root)

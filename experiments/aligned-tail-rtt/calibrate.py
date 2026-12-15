@@ -1,7 +1,7 @@
 """Derive calibration exclusively from complete, independently audited sync trials."""
 import argparse
 from pathlib import Path
-from tail_spec import ENERGY,DESIGNS,check,digest,load_plan,read,sha,publish,trials,FIXED
+from tail_spec import OBJECT_SCHEMAS,ENERGY,DESIGNS,check,digest,load_plan,read,sha,publish,trials,FIXED
 
 
 def calculate(profile,scope,items):
@@ -27,7 +27,7 @@ def calculate(profile,scope,items):
 def build(root):
     from tail_audit import done
     raw = read(root/"plan.json")
-    check(raw["condition"]["mode"]=="sync" and raw["condition"]["period_mode"]==FIXED
+    check(raw["condition"]["mode"]==("sync_k" if raw["schema"] in OBJECT_SCHEMAS else "sync") and raw["condition"]["period_mode"]==FIXED
           and raw["calibration_path"] is None,"sync required")
     p = load_plan(root)
     result = calculate(p["profile"],p["scope"],done(root,p).values())

@@ -6,7 +6,7 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from tail_spec import DESIGNS, FOUR_SCHEMAS, sha, ROOT, check, read, digest
+from tail_spec import OBJECT_SCHEMAS, DESIGNS, FOUR_SCHEMAS, sha, ROOT, check, read, digest
 import local_runtime
 import pi_device
 from tail_wire import listen
@@ -39,6 +39,10 @@ def oft(folder, spec):
             return result
 
         proof = dict(profile=digest(spec),metadata=metadata,cuda=pi_device.cuda(spec["device"]))
+        if spec.get("experiment") in OBJECT_SCHEMAS:
+            check(torch.cuda.device_count()==1 and torch.cuda.current_device()==0 and
+                  torch.cuda.get_device_name(0)==spec["device"]["name"],"PyTorch allocation")
+            proof["cuda"].update(torch_id=0,torch_count=1)
         if spec.get("experiment") in DESIGNS:
             from go_assets import ready_binding
             tokenizer = backend.parts[-1].tokenizer

@@ -111,6 +111,9 @@ def make_plan(profile, scope, mode, period, p, cal_file=None):
     go = schema in DESIGNS
     if go:
         validate_profile(profile,scope)
+        if schema in OBJECT_SCHEMAS:
+            from object_spec import modes
+            check(mode in modes(profile["with_head"]), "outside selected plan")
         c = DESIGNS[schema].condition(profile["suite"],profile["model"],mode,period,p,calibration)
     else:
         check(profile.get("suite",SUITE)==SUITE and "experiment" not in profile,"foreign profile")
@@ -168,10 +171,28 @@ class SuitePlan:
         return dict(c,suite=suite,budget=self.budgets[suite],experiment=self.schema)
 
 
+class ObjectPlan(SuitePlan):
+    def __init__(self, schema):
+        super().__init__(schema, {"libero_object": 280}, (50,), {"pilot": 5})
+
+    def condition(self, suite, model, mode, period, p, calibration=None, *, preview=False):
+        from object_spec import SUITE, treatment
+        check(suite == SUITE and (period, p) == treatment(mode), "Object treatment")
+        base = condition(model, "aligned_tail" if p else "sync", period, p, calibration, preview=preview)
+        k = K[model]
+        first = k//2 if mode == "sync_d" else k
+        stride = k if mode in ("sync_k", "fifo_k") else k//2
+        return dict(base, experiment=self.schema, suite=suite, budget=280, mode=mode,
+                    condition_id=mode, first_take=first, steady_take=stride,
+                    reference_D=k//2, calibration_group=model+"/sync_k" if p or mode=="sync_k" else None)
+
+
 GO_PLAN = SuitePlan(GO,SUITES,(10,50),{"pilot":5})
 FOUR_PLAN = SuitePlan(FOUR,ALL_SUITES,(10,25,50),{"trials5":5,"trials10":10,"trials30":30})
 ENERGY_PLAN = SuitePlan(ENERGY, ALL_SUITES, FOUR_PLAN.levels, FOUR_PLAN.counts)
 DESIGNS = {d.schema:d for d in (GO_PLAN,FOUR_PLAN,ENERGY_PLAN)}
+OBJECT_SCHEMAS = ("object_queue_diag_v1", "object_queue_diag_dual_v1")
+DESIGNS.update({s:ObjectPlan(s) for s in OBJECT_SCHEMAS})
 go_trials = GO_PLAN.trials
 go_condition = GO_PLAN.condition
 
@@ -186,6 +207,11 @@ def budget_for(c):
     if "experiment" not in c:
         check("suite" not in c and "budget" not in c,"unexpected Spatial override")
         return BUDGET
+    if c["experiment"] in OBJECT_SCHEMAS:
+        from object_spec import treatment
+        check(c["suite"]=="libero_object" and c["budget"]==280 and c["mode"]==c["condition_id"]
+              and (c["period_mode"],c["p"])==treatment(c["mode"]), "Object budget/treatment")
+        return 280
     layout = DESIGNS.get(c["experiment"])
     check(layout and c["suite"] in layout.budgets and c["budget"]==layout.budgets[c["suite"]]
           and ((c["mode"],c["period_mode"],c["p"])==("sync",FIXED,0) or
@@ -248,6 +274,9 @@ def validate_profile(profile,scope):
         check_initial(profile["initial"])
         check(profile["seed_rule"]==SEED_RULE and profile["trial_seeds"]==
               {uid:independent_seed(profile,uid) for uid in ids},"trial seed contract")
+    if layout.schema in OBJECT_SCHEMAS:
+        from object_spec import binding
+        binding(profile)
     if layout.schema==ENERGY:
         from board_energy import settings
         cfg = profile["energy"]

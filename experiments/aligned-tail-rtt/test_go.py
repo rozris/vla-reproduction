@@ -67,6 +67,8 @@ def mock_launch(a):
         assert read(root/"plan.json")==plan
     completed = done(root,plan)
     proof = proof_for(pr)
+    if "allocation_sha" in pr and pr["model"]==OFT:
+        proof["cuda"].update(torch_id=0,torch_count=1)
     token = digest(proof)
     k,m = pr["K"],pr["model"]
     load = dict(identity=token)
@@ -97,7 +99,11 @@ def mock_launch(a):
                         robot0_eef_quat=np.array([0.,0.,0.,1.]),robot0_gripper_qpos=np.zeros(2))
         def apply(self,x,q):
             self.n += 1
-            return fake_apply(self.n,q,k+1)
+            success,record=fake_apply(self.n,q,k+1)
+            if "allocation_sha" in pr:
+                record.update(env_done=success,task_success=success,core_done=False,horizon=1000,
+                              timestep=self.n+10,two_pad_contacts=[])
+            return success,record
 
     def handle(ws):
         service(ws,m,token,lambda seed:lambda:"state",predict,pr)
@@ -105,13 +111,19 @@ def mock_launch(a):
     for uid in plan["trials"]:
         if uid in completed:continue
         folder = root/"attempts"/uid[0]
+        if "allocation_sha" in pr:
+            import uuid
+            folder = root/"attempts"/uuid.uuid4().hex
         folder.mkdir()
         with serve(handle,"127.0.0.1",0,compression=None) as server:
             worker = Thread(target=server.serve_forever,daemon=True)
             worker.start()
             try:
                 ready = dict(port=server.socket.getsockname()[1],proof=proof,**load)
-                run.open_trial(folder,plan,uid,ready,World(),"move",dict(current=True,cuda=proof["cuda"]),{})
+                renderer=dict(current=True,cuda=proof["cuda"])
+                if "allocation_sha" in pr:
+                    renderer.update(egl_index=4,uuid=pr["device"]["uuid"],pci=pr["device"]["pci"])
+                run.open_trial(folder,plan,uid,ready,World(),"move",renderer,{})
             finally:
                 server.shutdown()
                 worker.join(4)
