@@ -6,7 +6,7 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from tail_spec import GO, sha, ROOT, check, read, digest
+from tail_spec import DESIGNS, FOUR, sha, ROOT, check, read, digest
 import local_runtime
 import pi_device
 from tail_wire import listen
@@ -26,7 +26,7 @@ def oft(folder, spec):
               metadata["compilation"]=="disabled","OFT contract")
 
         def reset(seed):
-            check(seed==7,"OFT seed")
+            check(seed in spec["trial_seeds"].values() if spec.get("experiment")==FOUR else seed==7,"OFT seed")
             set_seed_everywhere(seed)
             def stamp():
                 return hashlib.sha256(torch.get_rng_state().numpy().tobytes()+
@@ -39,7 +39,7 @@ def oft(folder, spec):
             return result
 
         proof = dict(profile=digest(spec),metadata=metadata,cuda=pi_device.cuda(spec["device"]))
-        if spec.get("experiment")==GO:
+        if spec.get("experiment") in DESIGNS:
             from go_assets import ready_binding
             tokenizer = backend.parts[-1].tokenizer
             ids = {}
@@ -48,12 +48,14 @@ def oft(folder, spec):
                 ids[task["language_sha"]] = tokenizer(prompt,return_tensors="pt").input_ids.tolist()
             proof.update(model=spec["model"],suite=metadata["suite"],asset=spec["asset"],prompt_ids=ids)
             ready_binding(spec,proof)
-        listen(folder/"ready.json",spec["model"],proof,reset,predict,spec if spec.get("experiment")==GO else None)
+        listen(folder/"ready.json",spec["model"],proof,reset,predict,spec if spec.get("experiment") in DESIGNS else None)
 
     sys.argv = ["serve_oft.py","--manifest",spec["manifest"],"--output-dir",str(folder/"oft"),
                 "--gpu-authorized","--precision","bf16","--seed","7"]
-    if spec.get("experiment")==GO:
+    if spec.get("experiment") in DESIGNS:
         sys.argv.extend(["--suite",spec["suite"]])
+        if spec["experiment"]==FOUR:
+            sys.argv.append("--verify-suite-stats")
     with patch.object(server,"serve",start):
         serve_oft.main()
 
@@ -70,7 +72,7 @@ def pi(folder,spec):
     check(Path(policy_config.__file__).resolve().is_relative_to(Path(cfg["upstream"]).resolve()),
           "unexpected openpi checkout")
     args = SimpleNamespace(checkpoint=cfg["checkpoint_dir"],denoising_steps=10)
-    if spec.get("experiment")==GO:
+    if spec.get("experiment") in DESIGNS:
         from go_assets import PI_NORM,ready_binding
         from openpi.training import checkpoints
         original = checkpoints.load_norm_stats
@@ -100,12 +102,12 @@ def pi(folder,spec):
     proof = dict(profile=digest(spec),cuda=pi_device.jax_proof(spec["device"],jax),
                  runtime=local_runtime.pi_v4_audit(cfg,jax.config.jax_enable_compilation_cache),
                  dtype="bfloat16",steps=10)
-    if spec.get("experiment")==GO:
+    if spec.get("experiment") in DESIGNS:
         check(not policy._is_pytorch_model and policy._model.action_horizon==10,"pi05 H10")
         proof.update(suite=spec["suite"],model="pi05",asset=spec["asset"],statistics_sha=stats[0],chunk_size=10)
         ready_binding(spec,proof)
     listen(folder/"ready.json","pi05",proof,lambda seed:setup("pi05",seed,policy),predict,
-           spec if spec.get("experiment")==GO else None)
+           spec if spec.get("experiment") in DESIGNS else None)
 
 
 if __name__=="__main__":
@@ -113,7 +115,7 @@ if __name__=="__main__":
     local_runtime.offline_worker()
     session = Path(sys.argv[1])
     spec = read(session/"profile.json")
-    if spec.get("experiment")==GO:
+    if spec.get("experiment") in DESIGNS:
         check(sha(spec["profile_file"])==spec["profile_sha"],"changed profile")
     pi_device.cuda(spec["device"])
     {"pi05":pi,"openvla_oft":oft}[spec["model"]](session,spec)

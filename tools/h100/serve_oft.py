@@ -18,7 +18,8 @@ def main():
     p.add_argument('--manifest', type=Path, required=True)
     p.add_argument('--output-dir', type=Path, required=True)
     p.add_argument('--precision', choices=('4bit', 'bf16'), default='4bit')
-    p.add_argument('--suite', choices=('libero_spatial','libero_goal','libero_object'), default='libero_spatial')
+    p.add_argument('--suite', choices=('libero_spatial','libero_goal','libero_object','libero_10'), default='libero_spatial')
+    p.add_argument('--verify-suite-stats', action='store_true')
     p.add_argument('--seed', type=int, default=7)
     p.add_argument('--host', default='127.0.0.1')
     p.add_argument('--port', type=int, default=8000)
@@ -94,7 +95,7 @@ def main():
             for f in checkpoint.rglob('*') if f.is_file() and f.suffix in ('.json', '.py')},
         server_instance=str(uuid.uuid4()), cuda=cuda, runtime_inventory=inventory(),
         execution=execution(), model_load_peak_allocated_bytes=torch.cuda.max_memory_allocated())
-    if args.suite != 'libero_spatial':
+    if args.suite != 'libero_spatial' or args.verify_suite_stats:
         key = args.suite if args.suite in model.norm_stats else args.suite+'_no_noops'
         if backend.cfg.unnorm_key != key or manifest["model_id"] != "moojink/openvla-7b-oft-finetuned-"+args.suite.replace("_","-"):
             raise ValueError("wrong OFT suite/normalization")

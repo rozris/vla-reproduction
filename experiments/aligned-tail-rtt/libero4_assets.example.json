@@ -1,0 +1,34 @@
+{
+  "schema": "libero4_b_v1.assets",
+  "approved_by": "",
+  "groups": {
+    "libero_goal__openvla_oft": {
+      "profile": "~/vla-reproduction/h100-runs/priority-YJaBCiNJ/oft-smoke/approved-profile.json",
+      "manifest": "~/vla-reproduction/h100-state/goal-checkpoint-01.json"
+    },
+    "libero_goal__pi05": {
+      "profile": "~/vla-reproduction/h100-runs/priority-YJaBCiNJ/pi-smoke/approved-profile.json"
+    },
+    "libero_object__openvla_oft": {
+      "profile": "~/vla-reproduction/h100-runs/priority-YJaBCiNJ/oft-smoke/approved-profile.json",
+      "manifest": "~/vla-reproduction/h100-state/object-checkpoint-01.json"
+    },
+    "libero_object__pi05": {
+      "profile": "~/vla-reproduction/h100-runs/priority-YJaBCiNJ/pi-smoke/approved-profile.json"
+    },
+    "libero_spatial__openvla_oft": {
+      "profile": "~/vla-reproduction/h100-runs/priority-YJaBCiNJ/oft-smoke/approved-profile.json",
+      "manifest": "~/vla-reproduction/h100-state/spatial-checkpoint-01.json"
+    },
+    "libero_spatial__pi05": {
+      "profile": "~/vla-reproduction/h100-runs/priority-YJaBCiNJ/pi-smoke/approved-profile.json"
+    },
+    "libero_10__openvla_oft": {
+      "profile": "~/vla-reproduction/h100-runs/priority-YJaBCiNJ/oft-smoke/approved-profile.json",
+      "manifest": "~/vla-reproduction/h100-state/10-checkpoint-01.json"
+    },
+    "libero_10__pi05": {
+      "profile": "~/vla-reproduction/h100-runs/priority-YJaBCiNJ/pi-smoke/approved-profile.json"
+    }
+  }
+}

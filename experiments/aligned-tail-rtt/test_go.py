@@ -46,8 +46,9 @@ def proof_for(pr):
                      runtime=dict(jax_enable_compilation_cache=False))
     else:
         proof.update(prompt_ids={digest("move"):[[1]]},metadata=dict(model=OFT,suite=s,precision="bf16",chunk_size=8,
-                  unnorm_key=s,checkpoint_manifest_sha256="abc",statistics_sha="stats",model_id=oft_id(s),
-                  checkpoint_revision="a"*40,compilation="disabled",load_in_4bit=False,component_dtypes={"vla":"torch.bfloat16"}))
+                  unnorm_key=pr["asset"]["unnorm_key"],checkpoint_manifest_sha256="abc",
+                  statistics_sha=pr["asset"]["statistics_sha"],model_id=oft_id(s),
+                  checkpoint_revision=pr["asset"]["revision"],compilation="disabled",load_in_4bit=False,component_dtypes={"vla":"torch.bfloat16"}))
     return proof
 
 
@@ -75,7 +76,7 @@ def mock_launch(a):
         canonical = raw.copy()
         canonical[:,-1] = 1
         return (dict(input_ids=[[1]],pixel_values=[1],proprio=[0]),
-                dict(unnorm_key=pr["suite"],do_sample=False),raw,canonical)
+                dict(unnorm_key=pr["asset"]["unnorm_key"],do_sample=False),raw,canonical)
 
     class World:
         n = 0

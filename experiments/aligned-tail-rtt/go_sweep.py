@@ -1,4 +1,4 @@
-"""Isolated Goal/Object pilot. A sweep always contains all twelve conditions."""
+"""Suite-specific sweep management. Each entry point binds one plan schema."""
 import argparse
 import fcntl
 import json
@@ -7,49 +7,58 @@ from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 import time
-from tail_spec import (CAL50, FIXED, GO, K, ROOT, SUITES, check, digest, go_condition,
-                       go_tasks, go_trials, load_plan, publish, read, sha, validate_profile)
+from tail_spec import (CAL50, FIXED, GO_PLAN, FOUR_PLAN, DESIGNS, K, ROOT, check, digest,
+                       go_tasks, load_plan, publish, read, sha, validate_profile)
 
-GROUPS = {s+"__"+m:(s,m) for s in SUITES for m in K}
-FOLDER = {0:"sync",10:"cal_phys50_10",50:"cal_phys50_50"}
+GROUPS = GO_PLAN.groups
+FOLDER = GO_PLAN.folders
 
 
-def row(key,p,cal=None,preview=False):
+def row(key,p,cal=None,preview=False,layout=GO_PLAN):
     mode,period = ("aligned_tail",CAL50) if p else ("sync",FIXED)
-    return go_condition(*GROUPS[key],mode,period,p,cal,preview=preview)
+    return layout.condition(*layout.groups[key],mode,period,p,cal,preview=preview)
 
 
-def jobs(phase="all"):
+def jobs(phase="all",layout=GO_PLAN):
     check(phase in ("sync","b","all"),"invalid phase")
-    return [(key,p) for p in FOLDER for key in GROUPS
+    return [(key,p) for p in layout.folders for key in layout.groups
             if phase=="all" or (phase=="sync")==(p==0)]
 
 
-def header(scope,profiles):
-    return dict(schema=GO+".sweep",scope=scope,profiles=profiles,trials=go_trials(scope),
-                jobs=[dict(group=k,path=k+"/"+FOLDER[p],condition=row(k,p,preview=True)) for k,p in jobs()])
+def header(scope,profiles,layout=GO_PLAN):
+    return dict(schema=layout.schema+".sweep",scope=scope,profiles=profiles,trials=layout.trials(scope),
+                jobs=[dict(group=k,path=k+"/"+layout.folders[p],condition=row(k,p,preview=True,layout=layout))
+                      for k,p in jobs(layout=layout)])
 
 
-def check_header(out,scope):
+def check_header(out,scope,layout=GO_PLAN):
     stored = read(out/"sweep.json")
+    check(stored.get("schema")==layout.schema+".sweep" and stored.get("scope")==scope,"foreign schema or scope")
     profiles = stored["profiles"]
-    check(stored==header(scope,profiles) and profiles.keys()==GROUPS.keys(),"foreign GO sweep")
-    for key,(suite,model) in GROUPS.items():
+    check(stored==header(scope,profiles,layout) and profiles.keys()==layout.groups.keys(),"foreign sweep")
+    for key,(suite,model) in layout.groups.items():
         pr = profiles[key]
         validate_profile(pr,scope)
-        check((pr["suite"],pr["model"])==(suite,model),"group mismatch")
+        check(pr["experiment"]==layout.schema and (pr["suite"],pr["model"])==(suite,model),"group mismatch")
     for field in ("revision","device","assets_sha","load","transport","precision","server_sha"):
         check(len({digest(pr[field]) for pr in profiles.values()})==1,"mixed "+field)
-    for suite in SUITES:
+    for suite in layout.budgets:
         a,b = [profiles[suite+"__"+m] for m in K]
         check(a["initial"]==b["initial"] and a["tasks"]==b["tasks"],"different initial states")
+    if layout is FOUR_PLAN:
+        seeds = [v for pr in profiles.values() for v in pr["trial_seeds"].values()]
+        check(len(seeds)==len(set(seeds)),"model seed collision")
+        for field in ("asset","pins","profile_sha"):
+            check(len({digest(pr[field]) for pr in profiles.values() if pr["model"]=="pi05"})==1,
+                  "different pi05 "+field)
     return profiles
 
 
 def condition_plan(group,profile,scope,p):
-    root = group/FOLDER[p]
+    layout = DESIGNS[profile["experiment"]]
+    root = group/layout.folders[p]
     plan = load_plan(root)
-    check(plan["schema"]==GO and plan["scope"]==scope and plan["profile"]==profile and
+    check(plan["schema"]==layout.schema and plan["scope"]==scope and plan["profile"]==profile and
           plan["condition"]["p"]==p and group.name==profile["suite"]+"__"+profile["model"],"wrong plan")
     if p:
         path = group/"calibration.json"
@@ -70,29 +79,29 @@ def calibration(group,profile,scope,*,create=False):
     return result,sha(path)
 
 
-def preview(out,scope,phase):
+def preview(out,scope,phase,layout=GO_PLAN):
     existing = (out/"sweep.json").exists()
-    profiles = check_header(out,scope) if existing else {}
+    profiles = check_header(out,scope,layout) if existing else {}
     cals = {}
-    for key,p in jobs(phase):
+    for key,p in jobs(phase,layout):
         path = out/key/"calibration.json"
         if p and path.exists() and key not in cals:
             check(existing,"calibration outside GO sweep")
             cals[key] = calibration(out/key,profiles[key],scope)
         cal,pin = cals.get(key,(None,None)) if p else (None,None)
-        c = row(key,p,cal,preview=True)
-        n = len(go_trials(scope))
-        print(json.dumps(dict(**c,scope=scope,trials=n,out=str(out/key/FOLDER[p]),
+        c = row(key,p,cal,preview=True,layout=layout)
+        n = len(layout.trials(scope))
+        print(json.dumps(dict(**c,scope=scope,trials=n,out=str(out/key/layout.folders[p]),
                               calibration=str(path) if p else None,calibration_sha=pin,
                               max_wire_files=n*(2+(c["budget"]+c["D"]-1)//c["D"]))))
 
 
-def inspect_assets(args):
+def inspect_assets(args,layout=GO_PLAN):
     from go_assets import check_all
-    entries,issues = check_all(args.assets,args.scope)
+    entries,issues = check_all(args.assets,args.scope,layout=layout)
     states = {}
-    for suite in SUITES:
-        try:states[suite]=go_tasks(suite,args.scope)
+    for suite in layout.budgets:
+        try:states[suite]=go_tasks(suite,args.scope,layout)
         except Exception as exc:issues[suite]=str(exc)
     if args.check_assets:
         print(json.dumps(dict(groups=list(entries),issues=issues,
@@ -102,7 +111,7 @@ def inspect_assets(args):
     return entries,states
 
 
-def measure(args,out):
+def measure(args,out,layout=GO_PLAN):
     import pi_device
     from go_assets import profile
     from unified_design import GPU
@@ -112,39 +121,46 @@ def measure(args,out):
     check(deadline.utcoffset() is not None and deadline.timestamp()>time.time()+240,"deadline")
     check(not subprocess.check_output(["git","-C",ROOT,"status","--porcelain"]),"dirty checkout")
     revision = subprocess.check_output(["git","-C",ROOT,"rev-parse","HEAD"],text=True).strip()
+    if args.resume:
+        previous = check_header(out,args.scope,layout)
+        check(all(pr["revision"]==revision and pr["load"]==args.load_tag and
+                  pr["device"]["index"]==args.gpu_index for pr in previous.values()),"resume allocation drift")
+        check(not (out/"STOP").exists(),"STOP set")
+    else:
+        check(not out.exists() and args.phase!="b","new root required; use --resume for the same plan")
     pin = sha(args.assets)
-    entries,states = inspect_assets(args)
+    entries,states = inspect_assets(args,layout)
     check(sha(args.assets)==pin,"ledger changed")
     uuid,bus = GPU[args.gpu_index]
     device = pi_device.discover(args.gpu_index,uuid)
     check(device["pci"]==bus,"allocation PCI")
-    profiles = {key:profile(entries[key],args.scope,device,revision,args.load_tag,pin,states[s])
-                for key,(s,m) in GROUPS.items()}
+    profiles = {key:profile(entries[key],args.scope,device,revision,args.load_tag,pin,states[s],layout)
+                for key,(s,m) in layout.groups.items()}
     if not args.resume:
-        check(args.phase!="b","B requires existing synchronized sweep and --resume")
         out.mkdir(parents=True)
-        publish(out/"sweep.json",header(args.scope,profiles))
+        publish(out/"sweep.json",header(args.scope,profiles,layout))
     with (out/"sweep.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        check(check_header(out,args.scope)==profiles,"resume profile changed")
-        dispatch(args,out,profiles)
+        check(check_header(out,args.scope,layout)==profiles,"resume profile changed")
+        dispatch(args,out,profiles,layout)
 
 
-def dispatch(args,out,profiles):
+def dispatch(args,out,profiles,layout=GO_PLAN):
     from run import launch,stopped
     from smoke import disk_bytes
     pins = {}
     sweep_pin = sha(out/"sweep.json")
-    for key,p in jobs(args.phase):
+    check(check_header(out,args.scope,layout)==profiles,"dispatch plan mismatch")
+    for key,p in jobs(args.phase,layout):
         group = out/key
-        root = group/FOLDER[p]
+        root = group/layout.folders[p]
         check(not stopped(root) and sweep_pin==sha(out/"sweep.json"),"STOP or sweep changed")
         if p and not pins:
             # Reopen every sync ledger, even in a different invocation of --phase b.
-            pins = {k:calibration(out/k,profiles[k],args.scope)[1] for k in GROUPS}
+            pins = {k:calibration(out/k,profiles[k],args.scope)[1] for k in layout.groups}
         path = group/"calibration.json" if p else None
         if p:check(sha(path)==pins[key],"calibration drift")
-        c = row(key,p,read(path) if p else None)
+        c = row(key,p,read(path) if p else None,layout=layout)
         resume = args.resume and (root/"plan.json").exists()
         if resume:condition_plan(group,profiles[key],args.scope,p)
         available = args.bytes-disk_bytes(out)+disk_bytes(root)
@@ -160,10 +176,10 @@ def dispatch(args,out,profiles):
             print(key,"R_ns",result["R_ns"],pin,flush=True)
 
 
-def main():
+def main(layout=GO_PLAN):
     parser = argparse.ArgumentParser()
     parser.add_argument("--out",type=Path,required=True)
-    parser.add_argument("--scope",choices=("pilot","smoke"),required=True)
+    parser.add_argument("--scope",choices=("smoke",*layout.counts),required=True)
     parser.add_argument("--phase",choices=("sync","b","all"),default="all")
     parser.add_argument("--assets",type=Path)
     ops = parser.add_mutually_exclusive_group()
@@ -179,13 +195,13 @@ def main():
     parser.add_argument("--reserve",type=int)
     args = parser.parse_args()
     out = args.out.resolve()
-    if args.dry_run:return preview(out,args.scope,args.phase)
+    if args.dry_run:return preview(out,args.scope,args.phase,layout)
     if args.report or args.analysis:
         from go_report import report
-        return report(out,args.scope,args.analysis)
+        return report(out,args.scope,args.analysis,layout)
     check(args.assets is not None,"--assets required")
-    if args.check_assets:return inspect_assets(args)
-    measure(args,out)
+    if args.check_assets:return inspect_assets(args,layout)
+    measure(args,out,layout)
 
 
 if __name__=="__main__":main()

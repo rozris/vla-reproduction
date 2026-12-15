@@ -70,7 +70,7 @@ class Client:
         ws.send(json.dumps(init))
         hello = json.loads(ws.recv(timeout=TIMEOUT))
         check(hello["session"]==init["session"] and hello["identity"]==init["identity"],"session")
-        check(hello.get("suite",SUITE)==self.suite,"wrong handshake suite")
+        check((hello.get("suite")==self.suite if "suite" in init else hello.get("suite",SUITE)==SUITE),"wrong handshake suite")
         publish(root/"handshake.json",dict(init=init,hello=hello))
 
     def __call__(self,rid,obs):
@@ -82,13 +82,13 @@ class Client:
         received = now()
         parsed = unpack(response)
         check(parsed["rid"].shape==() and parsed["rid"].item()==rid,"response ID mismatch")
-        if self.suite!=SUITE:check(parsed["suite"].item()==self.suite,"wrong response suite")
+        if "suite" in self.init:check(parsed["suite"].item()==self.suite,"wrong response suite")
         actions = parsed["actions"]
         blob = self.ws.recv(timeout=TIMEOUT)
         trace_received = now()
         model = unpack(blob)
         trace = json.loads(model["trace"].item())
-        check(trace.get("suite",SUITE)==self.suite,"wrong trace suite")
+        check((trace.get("suite")==self.suite if "suite" in self.init else trace.get("suite",SUITE)==SUITE),"wrong trace suite")
         check(trace["session"]==self.init["session"] and trace["rid"]==rid and
               trace["request_sha"]==packet_hash(packet) and trace["response_sha"]==packet_hash(response)
               and actions.shape==(K[self.model],7) and actions.dtype==model["canonical"].dtype and

@@ -1,6 +1,7 @@
 """Explicit CPU software rendering only. Check real native50 horizons, no model."""
 import os
-from tail_spec import SUITES, check, go_tasks
+import argparse
+from tail_spec import GO_PLAN, FOUR_PLAN, check, go_tasks
 
 
 def main():
@@ -13,11 +14,15 @@ def main():
     from physics import stabilize, digest
     from libero.libero import benchmark
     from beyond_eval.environment import create_libero_env
-    for name,budget in SUITES.items():
-        ids = go_tasks(name,"pilot")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--four-suites",action="store_true")
+    layout = FOUR_PLAN if parser.parse_args().four_suites else GO_PLAN
+    scope = "trials30" if layout is FOUR_PLAN else "pilot"
+    for name,budget in layout.budgets.items():
+        ids = go_tasks(name,scope,layout)
         suite = benchmark.get_benchmark_dict()[name]()
         state = suite.get_task_init_states(0)[0]
-        check(len(ids["initial"])==50 and digest(state)==ids["initial"]["0/0"],"UID mismatch")
+        check(len(ids["initial"])==len(layout.trials(scope)) and digest(state)==ids["initial"]["0/0"],"UID mismatch")
         random.seed(7)
         np.random.seed(7)
         env,_ = create_libero_env(suite.get_task(0),resolution=256)

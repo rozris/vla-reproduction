@@ -1,9 +1,9 @@
-"""Re-audit GO only. Never read model weights, resume a runner, or mutate the sweep."""
+"""Re-audit an explicitly selected suite design. Never read model weights, resume a runner, or mutate the sweep."""
 import json
 from statistics import mean
 from comparison import csv_rows
-from go_sweep import GROUPS, FOLDER, calibration, check_header, condition_plan, row
-from tail_spec import GO, check, go_trials, publish, read, sha
+from go_sweep import calibration, check_header, condition_plan, row
+from tail_spec import GO_PLAN, FOUR_PLAN, check, publish, read, sha
 from tail_audit import done,trial_seed
 
 
@@ -13,17 +13,25 @@ def avg(values):
 
 
 def pair_stats(groups):
-    triples = groups[0].keys() & groups[10].keys() & groups[50].keys()
+    shared_all = set.intersection(*(set(g) for g in groups.values()))
+    name = "quartets" if 25 in groups else "triples"
     ids = sorted(groups[10].keys() & groups[50].keys())
     pairs = [(groups[10][i],groups[50][i]) for i in ids]
     both = [(a,b) for a,b in pairs if a["success"] and b["success"]]
     lo = sum(a["success"] and not b["success"] for a,b in pairs)
     hi = sum(b["success"] and not a["success"] for a,b in pairs)
-    result = dict(paired=len(ids),triples=len(triples),both_success=len(both),p10_only=lo,p50_only=hi,
+    result = dict(paired=len(ids),**{name:len(shared_all)},both_success=len(both),p10_only=lo,p50_only=hi,
                   both_failed=len(ids)-len(both)-lo-hi,drop_pp=100*(lo-hi)/len(ids) if ids else None)
     for k in ("N","V_ns","W_ns"):
         result["both_success_p50_minus_p10_"+k] = avg(b[k]-a[k] for a,b in both)
-    for p in (10,50):
+    if 25 in groups:
+        for a,b in ((10,25),(25,50)):
+            shared = groups[a].keys() & groups[b].keys()
+            result[f"pairs_p{a}_p{b}"] = len(shared)
+            result[f"p{a}_minus_p{b}_pp"] = (100*sum(int(groups[a][i]["success"])-int(groups[b][i]["success"])
+                                                  for i in shared)/len(shared) if shared else None)
+    for p in groups:
+        if not p:continue
         shared = groups[0].keys() & groups[p].keys()
         result[f"sync_pairs_p{p}"] = len(shared)
         result[f"sync_minus_p{p}_pp"] = (100*sum(int(groups[0][i]["success"])-int(groups[p][i]["success"])
@@ -31,11 +39,14 @@ def pair_stats(groups):
     return result
 
 
-def tables(scope,profiles,results,cals,history):
-    ids = go_trials(scope)
+def tables(scope,profiles,results,cals,history,layout=GO_PLAN):
+    ids = layout.trials(scope)
+    name = "quartets" if layout is FOUR_PLAN else "triples"
+    check(set(profiles)==set(layout.groups) and set(cals)<=set(layout.groups) and
+          all(key in layout.groups and p in layout.folders for key,p in results),"foreign results")
     data = {k:[] for k in ("summary","tasks","trials","paired","comparisons","calibrations","load")}
-    counts = {0:0,10:0,50:0}
-    for key,(suite,model) in GROUPS.items():
+    counts = dict.fromkeys(layout.folders,0)
+    for key,(suite,model) in layout.groups.items():
         pr = profiles[key]
         base = dict(group=key,suite=suite,model=model)
         cal,pin = cals.get(key,(None,None))
@@ -43,11 +54,11 @@ def tables(scope,profiles,results,cals,history):
                     source=cal["source"] if cal else None,source_sha=cal["source_sha"] if cal else None,
                     sum_max_ns=cal["R_ns"][0] if cal else None,count=len(cal["episodes"]) if cal else 0,
                     R_ns=cal["R_ns"] if cal else None,
-                    **{f"p{p}_C_ns":row(key,p,cal,preview=True)["control_period_ns"] for p in (10,50)}))
-        groups = {p:results.get((key,p),{}) for p in FOLDER}
+                    **{f"p{p}_C_ns":row(key,p,cal,preview=True,layout=layout)["control_period_ns"] for p in layout.levels}))
+        groups = {p:results.get((key,p),{}) for p in layout.folders}
         for p,group in groups.items():
             check(set(group)<=set(ids),"unknown UID")
-            c = row(key,p,cal if p else None,preview=True)
+            c = row(key,p,cal if p else None,preview=True,layout=layout)
             if p and group:check(pin,"uncalibrated B")
             counts[p] += len(group)
             efficiency = []
@@ -98,28 +109,29 @@ def tables(scope,profiles,results,cals,history):
                     pair[f"p{p}_{field}"] = g[uid]["summary"][field] if uid in g else None
             data["paired"].append(pair)
         pairs = pair_stats({p:{uid:r["summary"] for uid,r in g.items()} for p,g in groups.items()})
-        data["comparisons"].append(dict(**base,provisional=pairs["triples"]!=len(ids),**pairs))
-    goal = len(ids)*4
-    sync = counts[0]==goal and cals.keys()==GROUPS.keys() and all(pin for _,pin in cals.values())
-    b = counts[10]==counts[50]==goal
-    triples = sum(x["complete"] for x in data["paired"])
-    coverage = dict(schema=GO+".report",scope=scope,planned=goal*3,valid=sum(counts.values()),
-                    missing=goal*3-sum(counts.values()),calibrations=len(cals),triples=triples,
-                    sync_complete=sync,b_complete=b,complete=sync and b and triples==goal,
+        data["comparisons"].append(dict(**base,provisional=pairs[name]!=len(ids),**pairs))
+    goal = len(ids)*len(layout.groups)
+    planned = goal*len(layout.folders)
+    sync = counts[0]==goal and cals.keys()==layout.groups.keys() and all(pin for _,pin in cals.values())
+    b = all(counts[p]==goal for p in layout.levels)
+    paired = sum(x["complete"] for x in data["paired"])
+    coverage = dict(schema=layout.schema+".report",scope=scope,planned=planned,valid=sum(counts.values()),
+                    missing=planned-sum(counts.values()),calibrations=len(cals),**{name:paired},
+                    sync_complete=sync,b_complete=b,complete=sync and b and paired==goal,
                     **{k:sum(x.get(k,0) for x in data["summary"]) for k in
                        ("invalid_attempts","incomplete_attempts","retries")})
     return data,coverage
 
 
-def report(out,scope,analysis):
+def report(out,scope,analysis,layout=GO_PLAN):
     from run import summarize
-    profiles = check_header(out,scope)
+    profiles = check_header(out,scope,layout)
     results,cals,history = {},{},{}
     for key,pr in profiles.items():
         group = out/key
         if (group/"calibration.json").exists():
             cals[key] = calibration(group,pr,scope)
-        for p,name in FOLDER.items():
+        for p,name in layout.folders.items():
             root = group/name
             if not (root/"plan.json").exists():continue
             plan = condition_plan(group,pr,scope,p)
@@ -146,7 +158,7 @@ def report(out,scope,analysis):
                 cfg = read(folder/"configuration.json")
                 results[key,p][uid] = dict(summary=result["summary"],attempt=folder.name,seed=cfg["seed"],
                     initial=cfg["initial"],loads=dict(before=cfg["load"],after=read(folder/"end-load.json")))
-    data,coverage = tables(scope,profiles,results,cals,history)
+    data,coverage = tables(scope,profiles,results,cals,history,layout)
     if analysis:
         dest = analysis.resolve()
         check(not dest.is_relative_to(out),"analysis must be outside measurement root")

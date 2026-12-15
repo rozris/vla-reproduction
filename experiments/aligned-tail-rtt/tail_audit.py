@@ -5,7 +5,7 @@ import math
 import json
 import statistics
 import numpy as np
-from tail_spec import K, CAL, CAL50, FIXED, SCHEMA, GO, budget_for, SUITE, TICK, check, digest, read, sha, publish
+from tail_spec import K, CAL, CAL50, FIXED, SCHEMA, DESIGNS, FOUR, independent_seed, budget_for, SUITE, TICK, check, digest, read, sha, publish
 
 
 def clocks(c):
@@ -30,12 +30,13 @@ def clocks(c):
 
 def calibration_binding(plan):
     c = plan["condition"]
-    check(plan["schema"] in (SCHEMA,GO),"unknown audit schema")
-    if plan["schema"]==GO:
-        from tail_spec import validate_profile,go_trials
+    check(plan["schema"] in (SCHEMA,*DESIGNS),"unknown audit schema")
+    if plan["schema"] in DESIGNS:
+        from tail_spec import validate_profile
         profile = plan["profile"]
         validate_profile(profile,plan["scope"])
-        check(plan["trials"]==go_trials(plan["scope"]) and c["suite"]==profile["suite"] and
+        check(c["experiment"]==profile["experiment"]==plan["schema"],"plan namespace")
+        check(plan["trials"]==DESIGNS[plan["schema"]].trials(plan["scope"]) and c["suite"]==profile["suite"] and
               c["model"]==profile["model"] and budget_for(c)==profile["budget"],"GO plan binding")
     path = plan["calibration_path"]
     if c["period_mode"]==FIXED:
@@ -43,8 +44,8 @@ def calibration_binding(plan):
         return
     check(path and sha(path)==plan["calibration_sha"],"calibration hash")
     cal = read(path)
-    if plan["schema"]==GO:
-        check(cal["schema"]=="go_b_v1.sync-max" and cal["suite"]==c["suite"] and
+    if plan["schema"] in DESIGNS:
+        check(cal["schema"]==plan["schema"]+".sync-max" and cal["suite"]==c["suite"] and
               cal["model"]==c["model"] and cal["trials"]==plan["trials"],"calibration group")
     maxima = [entry["max_ns"] for entry in cal["episodes"].values()]
     check(cal["profile"]==digest(plan["profile"]) and cal["scope"]==plan["scope"] and
@@ -183,7 +184,7 @@ def payload(root,model,rid,ev,init,prior,proof=None):
     trace = json.loads(data["trace"].item())
     result = unpack(resp)
     suite = init.get("suite",SUITE)
-    if suite!=SUITE:
+    if "suite" in init:
         check(trace["suite"]==result["suite"].item()==proof["suite"]==suite,"returned suite")
         if model=="openvla_oft":
             check(trace["signature"]["unnorm_key"]==proof["metadata"]["unnorm_key"]
@@ -243,10 +244,16 @@ def audit(root,plan,uid,*,create=False):
     profile = plan["profile"]
     check(cfg["id"]==uid and cfg["measurement"]==plan["measurement_id"] and
           profile["initial"][uid]==cfg["initial"] and cfg["seed"]==trial_seed(profile,uid),"trial binding")
+    if plan["schema"]==FOUR:
+        import hashlib
+        task_id,trial_id = map(int,uid.split("/"))
+        coordinate = ["sha256-json32-v1",7,profile["suite"],profile["model"],task_id,trial_id]
+        raw_key = json.dumps(coordinate,separators=(",",":")).encode()
+        check(cfg["seed"]==int.from_bytes(hashlib.sha256(raw_key).digest()[:4],"big"),"independent seed")
     hello = read(root/"handshake.json")
     init = hello["init"]
     proof = cfg["server"]["proof"]
-    if plan["schema"]==GO:
+    if plan["schema"] in DESIGNS:
         from go_assets import ready_binding
         ready_binding(profile,proof)
         task = profile["tasks"][uid.split("/")[0]]
@@ -299,13 +306,17 @@ def audit(root,plan,uid,*,create=False):
 
 
 def trial_seed(profile,uid):
+    if profile.get("experiment")==FOUR:
+        seed = independent_seed(profile,uid)
+        check(profile["trial_seeds"][uid]==seed,"wrong trial seed")
+        return seed
     from design import sampling
     t,i = map(int,uid.split("/"))
     model = profile["model"]
     c = dict(model=model,task=t,trial=i,H=profile["K"],K=profile["K"])
     pins = profile["pins"]
     record = sampling(c,profile["initial"][uid],pins["checkpoint"],pins["sampling"])
-    if profile.get("experiment")==GO and model=="pi05":
+    if profile.get("experiment") in DESIGNS and model=="pi05":
         from design import digest as sampling_digest
         group = dict(record["group"],suite=profile["suite"])
         return int(sampling_digest(group)[:8],16)

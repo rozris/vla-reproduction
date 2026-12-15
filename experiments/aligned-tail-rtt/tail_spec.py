@@ -107,22 +107,23 @@ def make_plan(profile, scope, mode, period, p, cal_file=None):
         from calibrate import verified
         calibration = verified(cal_file,profile,scope)
         check(pin==sha(cal_file),"calibration changed during verification")
-    go = profile.get("experiment")==GO
+    schema = profile.get("experiment",SCHEMA)
+    go = schema in DESIGNS
     if go:
         validate_profile(profile,scope)
-        c = go_condition(profile["suite"],profile["model"],mode,period,p,calibration)
+        c = DESIGNS[schema].condition(profile["suite"],profile["model"],mode,period,p,calibration)
     else:
         check(profile.get("suite",SUITE)==SUITE and "experiment" not in profile,"foreign profile")
         c = condition(profile["model"],mode,period,p,calibration)
-    body = dict(schema=GO if go else SCHEMA,profile=profile,scope=scope,condition=c,
-                trials=go_trials(scope) if go else trials(scope),calibration_sha=pin,
+    body = dict(schema=schema,profile=profile,scope=scope,condition=c,
+                trials=DESIGNS[schema].trials(scope) if go else trials(scope),calibration_sha=pin,
                 calibration_path=str(cal_file.resolve()) if cal_file else None)
     return dict(body,measurement_id=digest({k:v for k,v in body.items() if k!="calibration_path"}))
 
 
 def load_plan(root):
     plan = read(root/"plan.json")
-    check(plan["schema"] in (SCHEMA,GO),"legacy plan is read-only; use its original revision")
+    check(plan["schema"] in (SCHEMA,*DESIGNS),"legacy plan is read-only; use its original revision")
     c = plan["condition"]
     file = plan["calibration_path"]
     check(plan==make_plan(plan["profile"],plan["scope"],c["mode"],c["period_mode"],c["p"],
@@ -134,34 +135,66 @@ GO = "go_b_v1"
 SUITES = {"libero_goal":300, "libero_object":280}
 
 
-def go_trials(scope):
-    check(scope in ("smoke","pilot"),"invalid GO scope")
-    return trials("smoke") if scope=="smoke" else [f"{t}/{i}" for t in range(10) for i in range(5)]
+FOUR = "libero4_b_v1"
+ALL_SUITES = {SUITE:220, **SUITES, "libero_10":520}
+SEED_RULE = "sha256-json32-v1"
 
 
-def go_condition(suite,model,mode,period,p,calibration=None,*,preview=False):
-    check(suite in SUITES and ((mode,period,p)==("sync",FIXED,0) or
-          (mode=="aligned_tail" and period==CAL50 and p in (10,50))),"unsupported GO condition")
-    c = condition(model,mode,period,p,calibration,preview=preview)
-    return dict(c,suite=suite,budget=SUITES[suite],experiment=GO)
+class SuitePlan:
+    """An explicit namespace for the sweep, its assets, trials and calibrations."""
+
+    def __init__(self,schema,budgets,levels,counts):
+        self.schema = schema
+        self.budgets = budgets
+        self.levels = levels
+        self.counts = counts
+        self.groups = {s+"__"+m:(s,m) for s in budgets for m in K}
+        self.folders = {0:"sync", **{p:f"cal_phys50_{p}" for p in levels}}
+
+    def trials(self,scope):
+        if scope=="smoke":
+            return trials("smoke")
+        check(scope in self.counts,"invalid scope for "+self.schema)
+        return [f"{t}/{i}" for t in range(10) for i in range(self.counts[scope])]
+
+    def condition(self,suite,model,mode,period,p,calibration=None,*,preview=False):
+        check(suite in self.budgets and ((mode,period,p)==("sync",FIXED,0) or
+              (mode=="aligned_tail" and period==CAL50 and p in self.levels)),"unsupported suite condition")
+        c = condition(model,mode,period,p,calibration,preview=preview)
+        return dict(c,suite=suite,budget=self.budgets[suite],experiment=self.schema)
+
+
+GO_PLAN = SuitePlan(GO,SUITES,(10,50),{"pilot":5})
+FOUR_PLAN = SuitePlan(FOUR,ALL_SUITES,(10,25,50),{"trials5":5,"trials10":10,"trials30":30})
+DESIGNS = {d.schema:d for d in (GO_PLAN,FOUR_PLAN)}
+go_trials = GO_PLAN.trials
+go_condition = GO_PLAN.condition
+
+
+def independent_seed(profile,uid):
+    # Scope, initial-state bytes, overlap and execution history never enter this key.
+    task,index = map(int,uid.split("/"))
+    return int(digest([SEED_RULE,profile["seed"],profile["suite"],profile["model"],task,index])[:8],16)
 
 
 def budget_for(c):
     if "experiment" not in c:
         check("suite" not in c and "budget" not in c,"unexpected Spatial override")
         return BUDGET
-    check(c["experiment"]==GO and c["suite"] in SUITES and c["budget"]==SUITES[c["suite"]]
-          and (c["mode"],c["period_mode"],c["p"]) in
-          (("sync",FIXED,0),("aligned_tail",CAL50,10),("aligned_tail",CAL50,50)),"GO contract")
+    layout = DESIGNS.get(c["experiment"])
+    check(layout and c["suite"] in layout.budgets and c["budget"]==layout.budgets[c["suite"]]
+          and ((c["mode"],c["period_mode"],c["p"])==("sync",FIXED,0) or
+               (c["mode"]=="aligned_tail" and c["period_mode"]==CAL50 and c["p"] in layout.levels)),
+          "suite contract")
     return c["budget"]
 
 
-def go_tasks(suite,scope):
+def go_tasks(suite,scope,layout=GO_PLAN):
     from contextlib import redirect_stdout
     from libero.libero import benchmark
     from physics import digest as state_hash
-    ids = go_trials(scope)
-    check(suite in SUITES,"unexpected benchmark")
+    ids = layout.trials(scope)
+    check(suite in layout.budgets,"unexpected benchmark")
     with redirect_stdout(sys.stderr):
         bench = benchmark.get_benchmark_dict()[suite](task_order_index=0)
     tasks,initial = {},{}
@@ -173,7 +206,17 @@ def go_tasks(suite,scope):
             if task==t:
                 check(i<len(states),"missing initial state "+uid)
                 initial[uid] = state_hash(states[i])
+    if layout.schema==FOUR:
+        check_initial(initial)
     return dict(tasks=tasks,initial=initial)
+
+
+def check_initial(initial):
+    seen = set()
+    for uid,value in initial.items():
+        key = uid.split("/")[0],value
+        check(isinstance(value,str) and len(value)==64 and key not in seen,"missing or duplicate initial state "+uid)
+        seen.add(key)
 
 
 def task_identity(task,suite):
@@ -187,13 +230,19 @@ def task_identity(task,suite):
 
 def validate_profile(profile,scope):
     suite,model = profile["suite"],profile["model"]
-    ids = go_trials(scope)
-    check(profile["experiment"]==GO and profile["scope"]==scope and profile["budget"]==SUITES[suite]
+    layout = DESIGNS.get(profile["experiment"])
+    check(layout and suite in layout.budgets and model in K,"unsupported profile")
+    ids = layout.trials(scope)
+    check(profile["scope"]==scope and profile["budget"]==layout.budgets[suite]
           and profile["K"]==K[model] and profile["seed"]==7 and profile["env_seed"]==0
           and profile["resolution"]==256 and profile["warmups"]==2 and profile["stabilize"]==10
           and profile["reset_after_warmup"] is True and profile["tick_ns"]==TICK
           and profile["precision"]=="bf16" and set(profile["initial"])==set(ids)
           and set(profile["tasks"])=={uid.split("/")[0] for uid in ids},"GO profile")
+    if layout.schema==FOUR:
+        check_initial(profile["initial"])
+        check(profile["seed_rule"]==SEED_RULE and profile["trial_seeds"]==
+              {uid:independent_seed(profile,uid) for uid in ids},"trial seed contract")
     for task in profile["tasks"].values():
         check(task["language_sha"]==digest(task["language"]),"language digest")
     from go_assets import validate_binding
