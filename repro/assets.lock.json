@@ -1,0 +1,25 @@
+{
+  "legacy_results": {
+    "bytes": 285645789,
+    "files": 834,
+    "git_tree": "4170c7f12d0131515d631360f38569d5ef4e4c5d",
+    "path": "openvla-oft/beyond_eval/results"
+  },
+  "libero": {
+    "bytes": 439282569,
+    "files": 1120,
+    "git_tree": "184c282d67ad407be692d663975a26aeb2c38be9",
+    "manifest_sha256": "53284dcbfd8190d808c04e9c22d81e50706275906d097cf719f2f0005bdb9ba2",
+    "path": "LIBERO"
+  },
+  "model_groups": 8,
+  "model_ledger_schema": "libero4_b_v1.assets",
+  "schema": "vla_slim_assets_v1",
+  "source_revision": "aa9ef06249bf93769469631918d2a7e202dec231",
+  "task_digests": {
+    "libero_10": "46baa002057f252cfa315916a77e9dc8c7bd544e9b98c4b80dc231b72a495d7c",
+    "libero_goal": "5500702ad4ba2b95cb0278810ea71d3d6ad02f1f30be46e05192255b1817b864",
+    "libero_object": "1f7f5e18348f3b2657ec227b4d2707367177de1ff45757adc93d46bbb0439168",
+    "libero_spatial": "0bc14f43fcc8df919b012a078ef39e37a86809eeeef5e2b887c473b3454c2855"
+  }
+}

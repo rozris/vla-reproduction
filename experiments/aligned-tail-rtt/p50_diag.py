@@ -2,21 +2,39 @@
 import argparse
 import fcntl
 import json
+import sys
 from pathlib import Path
 
 from object_diag import mapping, header, calibrations, measure
 from object_spec import treatment
-from tail_spec import (ALL_SUITES, DESIGNS, FOUR_PLAN, K, P50_MODES, P50_SCHEMAS,
-                       check, go_tasks, publish, read, sha)
+from tail_spec import (ROOT, ALL_SUITES, DESIGNS, FOUR_PLAN, K, P50_MODES, P50_SCHEMAS,
+                       check, digest, go_tasks, publish, read, sha)
 
 MAP = {"openvla_oft":0,"pi05":1}
 
 
-def verified_assets(a,schema):
+def slim_context():
+    if (ROOT/"repro/assets.lock.json").is_file():
+        sys.path.insert(1, str(ROOT/"tools/h100"))
+        from slim_assets import binding, contract
+        pin = binding(source=True)
+        spec, _ = contract()
+        return pin, spec
+
+
+def verified_assets(a,schema,context=None):
+    context = context or slim_context()
     from go_assets import check_all
     groups,errors=check_all(a.assets,a.scope,layout=FOUR_PLAN)
     check(not errors,json.dumps(errors,indent=2))
-    return ({m:groups[a.suite+"__"+m] for m in K},go_tasks(a.suite,a.scope,DESIGNS[schema]))
+    tasks = go_tasks(a.suite,a.scope,DESIGNS[schema])
+    if context:
+        import libero.libero
+        asset = Path(context[0]["asset_root"])
+        check(Path(libero.libero.__file__).resolve() == asset/"libero/libero/__init__.py", "loaded wrong LIBERO")
+        if a.scope == "pilot":
+            check(digest(tasks) == context[1]["task_digests"][a.suite], "pinned tasks/start states differ")
+    return ({m:groups[a.suite+"__"+m] for m in K},tasks)
 
 
 def main():
@@ -66,7 +84,8 @@ def main():
     check(a.assets,"--assets required")
     if a.check_assets:
         entries,tasks=verified_assets(a,schema)
-        print(json.dumps(dict(models=list(entries),states=len(tasks["initial"]),assets_sha=sha(a.assets))))
+        print(json.dumps(dict(models=list(entries),states=len(tasks["initial"]),assets_sha=sha(a.assets),
+                              task_digest=digest(tasks),simulator_freeze=entries["openvla_oft"]["simulator_freeze"])))
         return
     from object_process import capacity
     from p50_protocol import smoke_gate
@@ -76,6 +95,12 @@ def main():
     base=a.out.parents[1]
     check(a.out.parent.name==a.suite and a.out.name==("pilot" if a.scope=="pilot" else
           "smoke-"+("serial" if a.serial else "dual")),"expected D/suite/scope")
+    context = slim_context()
+    if context:
+        from slim import check_campaign
+        _, receipt = check_campaign(base, a.suite, check_runtime=True)
+        check(a.assets.resolve() == Path(receipt["model_ledger"]), "wrong campaign model ledger")
+        a.slim_context = context
     commit=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
     manifest=dict(revision=commit,assets=sha(a.assets),model_order=list(K),modes=list(P50_MODES),
                   pilot_order=["libero_goal","libero_10","libero_spatial"],tasks=list(range(10)),

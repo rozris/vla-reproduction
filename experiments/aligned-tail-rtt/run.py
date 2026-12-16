@@ -190,6 +190,12 @@ def stopped(root):
 
 
 def worker(session):
+    if (ROOT/"repro/assets.lock.json").is_file():
+        # Parent preflight hashed the complete immutable tree before launching.
+        # Verify config, link and simulator origin again in the worker itself.
+        sys.path.insert(1, str(ROOT/"tools/h100"))
+        from slim_assets import binding
+        binding(full=False, source=True)
     from priority_runner import lease_watch
     import pi_device as hw
     check(os.environ.get("SPATIAL10_SUPERVISED")==str(os.getpgrp())==str(os.getpid()),"missing supervisor")

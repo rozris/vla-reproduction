@@ -142,7 +142,7 @@ def measure(a,schema,indices):
     pin=sha(a.assets)
     if schema in P50_SCHEMAS:
         from p50_diag import verified_assets
-        entries,tasks=verified_assets(a,schema)
+        entries,tasks=verified_assets(a,schema,getattr(a,"slim_context",None))
     else:
         entries,tasks=inventory(a)
     check(pin==sha(a.assets),"changed ledger")

@@ -8,3 +8,7 @@ __pycache__/
 .venv-oft-h100/
 .venv-libero-h100/
 h100-runs/
+
+# Local links and verified settings for the slim H100 runtime
+/LIBERO
+/.slim-runtime/
