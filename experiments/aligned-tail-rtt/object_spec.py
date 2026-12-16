@@ -1,10 +1,12 @@
 """Object-only plans. No model, simulator, or accelerator imports."""
-from tail_spec import OBJECT_SCHEMAS, P50_SCHEMAS, QUEUE_SCHEMAS, FIXED, CAL, CAL50, K, check, digest
+from tail_spec import (OBJECT_SCHEMAS, P50_SCHEMAS, STEP2_SCHEMAS, STEP2_MODES,
+                       MULTI_SUITE_QUEUE_SCHEMAS, QUEUE_SCHEMAS, FIXED, CAL, CAL50, K, check, digest)
 
 SCHEMAS = OBJECT_SCHEMAS
 SERIAL, DUAL = SCHEMAS
 SUITE = "libero_object"
 MODES = ("sync_k", "tail_a", "tail_b", "fifo_k", "sync_d", "head_d")
+ALL_MODES = MODES + tuple(m for m in STEP2_MODES if m not in MODES)
 
 
 def modes(head):
@@ -13,10 +15,10 @@ def modes(head):
 
 
 def treatment(name):
-    check(name in MODES, "unknown diagnostic")
+    check(name in ALL_MODES, "unknown diagnostic")
     if name in ("sync_k", "sync_d"):
         return FIXED, 0
-    return (CAL if name == "tail_a" else CAL50), 50
+    return (CAL if name in ("tail_a", "fifo_a") else CAL50), 50
 
 
 def allocation(devices, schema):
@@ -25,7 +27,7 @@ def allocation(devices, schema):
     for dev in devices.values():
         i = dev["index"]
         check(type(i) is int and i in GPU and GPU[i] == (dev["uuid"], dev["pci"]), "allocation UUID/PCI")
-    if schema in P50_SCHEMAS:
+    if schema in MULTI_SUITE_QUEUE_SCHEMAS:
         check({m:d["index"] for m,d in devices.items()}=={"openvla_oft":0,"pi05":1},"p50 allocation")
     if schema == DUAL:
         for field in ("index", "uuid", "pci"):

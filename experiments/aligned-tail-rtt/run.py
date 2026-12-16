@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
-from tail_spec import (P50_SCHEMAS, QUEUE_SCHEMAS, ENERGY, DESIGNS, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
+from tail_spec import (MULTI_SUITE_QUEUE_SCHEMAS, QUEUE_SCHEMAS, ENERGY, DESIGNS, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
                        encode, load_plan, make_plan, publish, read, sha, trials)
 
 BASE = Path.home()/"vla-reproduction"
@@ -175,7 +175,7 @@ def execute(root,plan,uid,ready):
         result = audit(folder,plan,uid,create=True)
         publish(root/"ledger"/(uid.replace("/","-")+".json"),
                 dict(id=uid,attempt=folder.name,audit_sha=sha(folder/"audit.json"),
-                     **({"seed":plan["profile"]["trial_seeds"][uid]} if plan["schema"] in P50_SCHEMAS else {})))
+                     **({"seed":plan["profile"]["trial_seeds"][uid]} if plan["schema"] in MULTI_SUITE_QUEUE_SCHEMAS else {})))
         print(uid,result["summary"],flush=True)
     except BaseException as exc:
         publish(folder/"invalid.json",dict(id=uid,reason=repr(exc)))
@@ -224,7 +224,7 @@ def worker(session):
                 from go_assets import ready_binding
                 ready_binding(profile,ready["proof"])
             load_end = time.perf_counter_ns()
-        if plan["schema"] in P50_SCHEMAS:
+        if plan["schema"] in MULTI_SUITE_QUEUE_SCHEMAS:
             ready.update(load_begin_ns=load_start,load_end_ns=load_end)
         if plan["schema"]==ENERGY:
             save_load(session,profile,trace,load_start,load_end,ready)

@@ -1,10 +1,13 @@
 """Independent index arithmetic for Object. No dependency on the queue implementation."""
 import statistics
-from tail_spec import P50_SCHEMAS, TICK, budget_for, check
+from tail_spec import MULTI_SUITE_QUEUE_SCHEMAS, P50_SCHEMAS, STEP2_DYNAMIC_MODES, STEP2_SCHEMAS, TICK, budget_for, check
 from object_spec import DUAL, K
 from tail_audit import clocks
 
 def replay(c,events):
+    if c.get("condition_id") in STEP2_DYNAMIC_MODES:
+        from step2_audit import replay_step2
+        return replay_step2(c, events)
     it = iter(events)
 
     def pop(kind):
@@ -18,7 +21,7 @@ def replay(c,events):
     k,lead,q = c["K"], c["L"], phys//TICK
     half = k//2
     first = half if mode=="sync_d" else k
-    stride = k if mode in ("fifo_k","sync_k") else half
+    stride = k if mode in ("fifo_k","fifo_a","sync_k") else half
     check((c["first_take"],c["steady_take"],c["reference_D"])==(first,stride,half),"adoption lengths")
     start = wall = pop("start")["wall"]
     actions,requests = [],[]
@@ -73,7 +76,7 @@ def replay(c,events):
         a = pop("action")
         rid = 1 if n<first else 2+(n-first)//stride
         r = requests[rid-1]
-        offset = lead if rid>1 and mode in ("fifo_k","head_d") else 0
+        offset = lead if rid>1 and mode in ("fifo_k","fifo_a","head_d") else 0
         idx = n-r["capture_n"]-offset
         check(a["offset"]==offset,"unexpected source offset")
         check((a["rid"],a["index"],a["n"])==(rid,idx,n) and r["installed_at"] is not None
@@ -135,7 +138,7 @@ def replay(c,events):
 
 
 def round_binding(folder,plan,cfg,summary,actions):
-    if plan["schema"] in P50_SCHEMAS:
+    if plan["schema"] in MULTI_SUITE_QUEUE_SCHEMAS:
         check(actions[0]["horizon"]>10+plan["profile"]["budget"],"internal horizon")
     for n,a in enumerate(actions,1):
         check(a["task_success"] is a["env_done"] is a["success"] and a["core_done"] is False
@@ -163,7 +166,7 @@ def round_binding(folder,plan,cfg,summary,actions):
           and sweep["profiles"][model]==plan["profile"] and spec["profile"][model]==digest(plan["profile"])
           and sha(stage/"round.json")==cfg["round_sha"] and model in spec["models"]
           and len(set(spec["models"]))==len(spec["models"]) and set(spec["models"])<=set(K)
-          and (plan["schema"] in (DUAL,P50_SCHEMAS[1]) or spec["models"]==[model]),"wrong supervisor session")
+          and (plan["schema"] in (DUAL,P50_SCHEMAS[1],STEP2_SCHEMAS[1]) or spec["models"]==[model]),"wrong supervisor session")
     for m in spec["models"]:
         token=digest(sweep["profiles"][m])
         check(read(stage/(m+".loaded"))["profile"]==token==spec["profile"][m]

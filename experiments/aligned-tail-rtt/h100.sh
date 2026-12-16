@@ -12,7 +12,7 @@ if [[ -e "$wt/repro/assets.lock.json" || -L "$wt/repro/assets.lock.json" ]]; the
   if [[ ! -f "$LIBERO_CONFIG_PATH/config.yaml" ]]; then
     # Diagnostics that cannot load the simulator still work on a clean clone.
     case "${1:-}" in
-      p50_diag.py|object_diag.py|libero4_sweep.py|energy_sweep.py|go_sweep.py|sweep.py)
+      p50_diag.py|step2_diag.py|object_diag.py|libero4_sweep.py|energy_sweep.py|go_sweep.py|sweep.py)
         allowed=false
         for arg in "$@"; do
           case "$arg" in --dry-run|--report) allowed=true ;; esac
@@ -20,7 +20,7 @@ if [[ -e "$wt/repro/assets.lock.json" || -L "$wt/repro/assets.lock.json" ]]; the
         "$allowed" || { echo "slim: missing local LIBERO config; run tools/h100/slim.py bind" >&2; exit 2; } ;;
       -m)
         [[ "${2:-}" = unittest ]] || { echo "slim: missing local LIBERO config" >&2; exit 2; } ;;
-      p50_protocol.py|p50_report.py|slim_review.py|paper_protocol.py) ;;
+      p50_protocol.py|p50_report.py|step2_protocol.py|step2_report.py|slim_review.py|paper_protocol.py) ;;
       *) echo "slim: missing local LIBERO config; run tools/h100/slim.py bind" >&2; exit 2 ;;
     esac
   fi

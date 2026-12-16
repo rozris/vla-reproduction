@@ -118,7 +118,7 @@ def make_plan(profile, scope, mode, period, p, cal_file=None):
     else:
         check(profile.get("suite",SUITE)==SUITE and "experiment" not in profile,"foreign profile")
         c = condition(profile["model"],mode,period,p,calibration)
-    if schema in P50_SCHEMAS:
+    if schema in MULTI_SUITE_QUEUE_SCHEMAS:
         c.update(H=c["K"],calibration_group=[profile[k] for k in ("suite","model","scope","allocation_sha")])
     body = dict(schema=schema,profile=profile,scope=scope,condition=c,
                 trials=DESIGNS[schema].trials(scope) if go else trials(scope),calibration_sha=pin,
@@ -175,17 +175,19 @@ class SuitePlan:
 
 class ObjectPlan(SuitePlan):
     def __init__(self, schema):
-        super().__init__(schema, ALL_SUITES if schema in P50_SCHEMAS else {"libero_object": 280}, (50,), {"pilot": 5})
+        super().__init__(schema, ALL_SUITES if schema in MULTI_SUITE_QUEUE_SCHEMAS else {"libero_object": 280}, (50,), {"pilot": 5})
 
     def condition(self, suite, model, mode, period, p, calibration=None, *, preview=False):
         from object_spec import treatment
         if self.schema in P50_SCHEMAS:
             check(mode in P50_MODES, "unsupported p50 treatment")
+        elif self.schema in STEP2_SCHEMAS:
+            check(mode in STEP2_MODES, "unsupported step2 treatment")
         check(suite in self.budgets and (period, p) == treatment(mode), "Object treatment")
         base = condition(model, "aligned_tail" if p else "sync", period, p, calibration, preview=preview)
         k = K[model]
         first = k//2 if mode == "sync_d" else k
-        stride = k if mode in ("sync_k", "fifo_k") else k//2
+        stride = None if mode in STEP2_DYNAMIC_MODES else (k if mode in ("sync_k", "fifo_k", "fifo_a") else k//2)
         return dict(base, experiment=self.schema, suite=suite, budget=self.budgets[suite], mode=mode,
                     condition_id=mode, first_take=first, steady_take=stride,
                     reference_D=k//2, calibration_group=model+"/sync_k" if p or mode=="sync_k" else None)
@@ -198,8 +200,12 @@ DESIGNS = {d.schema:d for d in (GO_PLAN,FOUR_PLAN,ENERGY_PLAN)}
 OBJECT_SCHEMAS = ("object_queue_diag_v1", "object_queue_diag_dual_v1")
 P50_SCHEMAS = ("libero4_queue_p50_serial_v1","libero4_queue_p50_dual_v1")
 P50_MODES = ("sync_k","tail_b","fifo_k")
-QUEUE_SCHEMAS = OBJECT_SCHEMAS + P50_SCHEMAS
-STRICT_ASSETS = FOUR_SCHEMAS + P50_SCHEMAS
+STEP2_SCHEMAS = ("libero4_step2_queue_serial_v1","libero4_step2_queue_dual_v1")
+STEP2_MODES = ("sync_k","rtt_drop_fifo","arr_head","arr_align","tail_a","fifo_a")
+STEP2_DYNAMIC_MODES = ("rtt_drop_fifo","arr_head","arr_align")
+MULTI_SUITE_QUEUE_SCHEMAS = P50_SCHEMAS + STEP2_SCHEMAS
+QUEUE_SCHEMAS = OBJECT_SCHEMAS + MULTI_SUITE_QUEUE_SCHEMAS
+STRICT_ASSETS = FOUR_SCHEMAS + MULTI_SUITE_QUEUE_SCHEMAS
 DESIGNS.update({s:ObjectPlan(s) for s in QUEUE_SCHEMAS})
 go_trials = GO_PLAN.trials
 go_condition = GO_PLAN.condition
@@ -219,6 +225,7 @@ def budget_for(c):
         from object_spec import treatment
         layout = DESIGNS[c["experiment"]]
         check((layout.schema not in P50_SCHEMAS or c["mode"] in P50_MODES)
+              and (layout.schema not in STEP2_SCHEMAS or c["mode"] in STEP2_MODES)
               and c["suite"] in layout.budgets and c["budget"]==layout.budgets[c["suite"]] and c["mode"]==c["condition_id"]
               and (c["period_mode"],c["p"])==treatment(c["mode"]), "Object budget/treatment")
         return c["budget"]
@@ -284,7 +291,7 @@ def validate_profile(profile,scope):
         check_initial(profile["initial"])
         check(profile["seed_rule"]==SEED_RULE and profile["trial_seeds"]==
               {uid:independent_seed(profile,uid) for uid in ids},"trial seed contract")
-    if layout.schema in P50_SCHEMAS:
+    if layout.schema in MULTI_SUITE_QUEUE_SCHEMAS:
         from tail_audit import trial_seed
         check_initial(profile["initial"])
         check(profile["with_head"] is False and profile["seed_rule"]=="object-go-legacy-seed-v1"

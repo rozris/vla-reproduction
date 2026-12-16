@@ -1,0 +1,17 @@
+{
+  "schemas": ["libero4_step2_queue_serial_v1", "libero4_step2_queue_dual_v1"],
+  "budget": {"libero_spatial": 220, "libero_goal": 300, "libero_object": 280, "libero_10": 520},
+  "order": ["libero_goal", "libero_10", "libero_spatial"],
+  "horizons": {"openvla_oft": 8, "pi05": 10},
+  "modes": ["sync_k", "rtt_drop_fifo", "arr_head", "arr_align", "tail_a", "fifo_a"],
+  "dynamic_modes": ["rtt_drop_fifo", "arr_head", "arr_align"],
+  "mode_a_modes": ["tail_a", "fifo_a"],
+  "scopes": {"smoke": ["0/0", "6/0"], "pilot": [10, 5]},
+  "physical_ns": 50000000,
+  "tick_ns": 2000000,
+  "seed_rule": "object-go-legacy-seed-v1",
+  "m_rtt_rounding": "half_up_clamped_k_minus_1",
+  "arrival_rule": "deterministic_virtual_time_v_ge_ready",
+  "energy": "not_measured",
+  "paper_equivalence": "screening"
+}

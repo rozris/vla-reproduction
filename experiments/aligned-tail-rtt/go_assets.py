@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from tail_spec import (K, GO_PLAN, FOUR_PLAN, FOUR_SCHEMAS, STRICT_ASSETS, P50_SCHEMAS, SEED_RULE, independent_seed, HERE, ROOT, STAGE, ALL_SUITES,
+from tail_spec import (K, GO_PLAN, FOUR_PLAN, FOUR_SCHEMAS, STRICT_ASSETS, MULTI_SUITE_QUEUE_SCHEMAS, SEED_RULE, independent_seed, HERE, ROOT, STAGE, ALL_SUITES,
                         check, digest, read, sha, publish)
 
 OFT, PI = "openvla_oft","pi05"
@@ -215,7 +215,7 @@ def profile(entry,scope,device,revision,load,ledger_sha,tasks,layout=GO_PLAN):
                 websockets=[version("websockets"),entry["server_ws"]],load=load,policy="exclusive selected GPU",
                 seed=7,env_seed=0,warmups=2,reset_after_warmup=True,stabilize=10,resolution=256,
                 tick_ns=2_000_000,**tasks)
-    if layout.schema in P50_SCHEMAS:
+    if layout.schema in MULTI_SUITE_QUEUE_SCHEMAS:
         from tail_audit import trial_seed
         result.update(seed_rule="object-go-legacy-seed-v1",
                       trial_seeds={u:trial_seed(result,u) for u in layout.trials(scope)})

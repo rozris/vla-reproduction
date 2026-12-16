@@ -4,10 +4,13 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter_ns as now
 import numpy as np
-from tail_spec import budget_for, TICK, check
+from tail_spec import STEP2_DYNAMIC_MODES, budget_for, TICK, check
 
 
 def evaluate(c, capture, rpc, apply, emit, *, timeout=240):
+    if c.get("condition_id") in STEP2_DYNAMIC_MODES:
+        from step2_queue import evaluate_step2
+        return evaluate_step2(c, capture, rpc, apply, emit, timeout=timeout)
     budget = budget_for(c)
     mode = c["condition_id"]
     k, lead = c["K"], c["L"]
