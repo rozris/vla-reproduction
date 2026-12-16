@@ -49,6 +49,15 @@ def audit(root):
         return inspect_evidence(root)
 
 
+def timing(mode, row):
+    check(row["max_abs_clock_error_ns"] == 0, "nonzero clock error")
+    if mode != "sync_k":
+        check(row["later_wait_ns"] == 0, "queue depleted after initial request")
+    if mode in ("arr_head", "arr_align"):
+        check(row["max_late_arrival_steps"] == row["late_arrival_count"] == 0,
+              "missed first virtual arrival boundary")
+
+
 def inspect_evidence(root):
     from object_diag import header
     from object_report import report
@@ -92,7 +101,7 @@ def inspect_evidence(root):
         pr = h["profiles"][r["model"]]
         check((r["initial"], r["seed"]) == (pr["initial"][r["uid"]], seed(pr, r["uid"])) and r["W_ns"] > 0,
               "invalid pairing/time")
-        check(r["max_abs_clock_error_ns"] == 0, "nonzero clock error")
+        timing(r["condition_id"], r)
     check(before == snapshot(root), "concurrent update")
     cov.update(
         suite=suite, scope=h["scope"],
@@ -107,11 +116,39 @@ def inspect_evidence(root):
     return h, rows, cov
 
 
+def phase_review(root, phase):
+    from slim_review import closed_rounds
+    before = snapshot(root)
+    h, rows, cov = audit(root)
+    smoke = phase in ("serial", "dual")
+    check(cov["invalid_attempts"] == 0 and root.parent.name == h["suite"]
+          and h["schema"] == SPEC["schemas"][0 if phase == "serial" else 1]
+          and h["scope"] == ("smoke" if smoke else "pilot"), "phase identity/invalid attempts")
+    modes = SPEC["modes"]
+    if phase == "sync":
+        check(cov["valid"] == cov["sync_valid"] == 100 and len(cov["calibrations"]) == 2,
+              "incomplete pilot sync")
+        modes = ["sync_k"]
+    else:
+        check(cov["complete"] and cov["valid"] == (24 if smoke else 600), "incomplete phase")
+    rounds = closed_rounds(root, h["profiles"], rows, modes, phase == "serial")
+    check(before == snapshot(root), "concurrent phase change")
+    return h, rows, dict(cov, phase=phase, phase_pass=True, closed_rounds=rounds)
+
+
 def smoke_gate(base, manifest):
     inputs = []
+    loads = read(base/"load-comparison"/"loads.json")
+    from statistics import mean
     expected_valid = len(SPEC["scopes"]["smoke"]) * len(SPEC["horizons"]) * len(SPEC["modes"])
     for name, schema in zip(("serial", "dual"), SPEC["schemas"]):
-        h, rows, cov = audit(base / ("smoke-" + name))
+        h, rows, cov = phase_review(base / ("smoke-" + name), name)
+        fields = ("schema","valid","planned","missing","complete","invalid_attempts",
+                  "whole_elapsed_ns","round_elapsed_ns","model_W_ns")
+        check(loads[name] == {k: cov[k] for k in fields}, "loads coverage mismatch")
+        for m in h["profiles"]:
+            maxima = [r["max_rtt_ns"] for r in rows if r["model"] == m and r["condition_id"] == "sync_k"]
+            check(loads["sync_mean_max_rtt_ns"][m][name] == mean(maxima), "loads RTT mismatch")
         check(cov["complete"] and cov["valid"] == expected_valid and h["schema"] == schema
               and h["suite"] == base.name and cov["revision"] == manifest["revision"]
               and cov["max_late_arrival_steps"] == 0, "wrong step2 smoke")
@@ -128,14 +165,16 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("command", choices=["audit"])
     p.add_argument("--root", required=True, type=Path)
-    root = p.parse_args().root.resolve()
+    p.add_argument("--phase", choices=("serial","dual","sync","compare"))
+    args = p.parse_args()
+    root = args.root.resolve()
     try:
         if not (root / "sweep.json").exists():
             print(json.dumps(dict(status="unavailable")))
-            return 2
-        _, _, cov = audit(root)
+            return 3 if args.phase else 2
+        _, _, cov = phase_review(root,args.phase) if args.phase else audit(root)
         print(json.dumps(cov))
-        return 0 if cov["complete"] else 2
+        return 0 if args.phase or cov["complete"] else 2
     except Exception as exc:
         print(json.dumps(dict(status="error", reason=str(exc))))
         return 3

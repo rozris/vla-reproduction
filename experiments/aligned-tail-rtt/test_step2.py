@@ -85,6 +85,77 @@ def sim_step2(mode, model, target_n, rtt_ns, *, cal_r_ns=128_000_000, suite="lib
 
 
 class Step2QueueTests(unittest.TestCase):
+    def test_phase_limits(self):
+        from step2_protocol import timing
+        c, events = sim_step2("arr_head", "openvla_oft", 20, 300_000_000)
+        summary, _, _ = replay(c, events)
+        with self.assertRaisesRegex(ValueError,"depleted"):
+            timing("arr_head", summary)
+        from step2_protocol import smoke_gate
+        row = dict(max_abs_clock_error_ns=0, later_wait_ns=123, max_late_arrival_steps=0, late_arrival_count=0)
+        timing("sync_k",row)
+        for mode in STEP2_MODES[1:]:
+            with self.assertRaises(ValueError):
+                timing(mode,row)
+        row["later_wait_ns"]=0
+        for key in ("max_abs_clock_error_ns","max_late_arrival_steps","late_arrival_count"):
+            with self.assertRaises(ValueError):
+                timing("arr_head",dict(row,**{key:1}))
+        with TemporaryDirectory() as d:
+            with self.assertRaises(FileNotFoundError):
+                smoke_gate(Path(d),{})
+
+    def test_independent_rounding_and_rtt(self):
+        with patch("step2_queue.compute_m_rtt",return_value=0):
+            c,events=sim_step2("rtt_drop_fifo","openvla_oft",18,120_000_000)
+        with self.assertRaises(ValueError):
+            replay(c,events)
+        for mode in STEP2_MODES[1:]:
+            c,events=sim_step2(mode,"openvla_oft",18,120_000_000)
+            next(e for e in events if e["event"]=="install")["rtt_ns"]+=1
+            with self.assertRaises(ValueError):
+                replay(c,events)
+
+    def test_smoke_load_binding(self):
+        from step2_protocol import smoke_gate
+        with TemporaryDirectory() as d:
+            base=Path(d)/"libero_goal"
+            dest=base/"load-comparison"/"loads.json"
+            dest.parent.mkdir(parents=True)
+            loads=dict(sync_mean_max_rtt_ns={m:{} for m in K})
+            reviews={}
+            for name,schema in zip(("serial","dual"),STEP2_SCHEMAS):
+                h=step2_fixture(base.name,schema)
+                rows=[dict(model=m,condition_id="sync_k",max_rtt_ns=100,peer_fraction=.2) for m in K]
+                loads[name]=dict(schema=schema,valid=24,planned=24,missing=0,complete=True,
+                                 invalid_attempts=0,whole_elapsed_ns=100,round_elapsed_ns=100,model_W_ns={})
+                for m in K:
+                    loads["sync_mean_max_rtt_ns"][m][name]=100
+                reviews[name]=(h,rows,dict(loads[name],phase_pass=True,revision="mock",max_late_arrival_steps=0))
+            dest.write_text(json.dumps(loads))
+            manifest=dict(revision="mock",assets="test")
+            with patch("step2_protocol.phase_review",side_effect=lambda path,name:reviews[name]):
+                smoke_gate(base,manifest)
+                loads["sync_mean_max_rtt_ns"]["pi05"]["dual"]=101
+                dest.write_text(json.dumps(loads))
+                with self.assertRaisesRegex(ValueError,"loads RTT mismatch"):
+                    smoke_gate(base,manifest)
+
+    def test_screening(self):
+        from step2_report import screen
+        rows=[]
+        for m in K:
+            for mode in STEP2_MODES:
+                sync=mode=="sync_k"
+                wins=50 if sync else (40 if m=="pi05" else 35)
+                rows.append(dict(model=m,condition_id=mode,planned=50,suite="libero_goal",
+                                 complete=True,sr=wins/50,successes=wins,gen_over_exec_rate=1.4,
+                                 successful_task_mean_V_ns=20 if sync else 15))
+        self.assertTrue(screen(rows)["candidates"]["arr_head"]["meets_all"])
+        rows[-1]["gen_over_exec_rate"]=1.7
+        self.assertFalse(screen(rows)["candidates"]["fifo_a"]["meets_all"])
+        self.assertEqual(screen(rows[:-1])["status"],"unavailable")
+
     def test_m_rtt_rounding(self):
         # C = 48 ms, RTT = 120 ms -> 2.5 -> half-up = 3
         self.assertEqual(compute_m_rtt(120_000_000, 48_000_000, 8), 3)

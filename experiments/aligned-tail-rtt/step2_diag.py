@@ -68,7 +68,8 @@ def main():
         return
 
     from object_process import capacity
-    from step2_protocol import smoke_gate
+    check(a.suite == "libero_goal", "Stage 2-A is Goal only")
+    from step2_protocol import smoke_gate, phase_review
     import subprocess
     check(a.gpu_authorized and a.total_bytes and a.bytes and a.reserve is not None,
           "explicit allocation required")
@@ -77,7 +78,9 @@ def main():
     check(a.out.parent.name == a.suite and a.out.name == (
         "pilot" if a.scope == "pilot" else "smoke-" + ("serial" if a.serial else "dual")
     ), "expected D/suite/scope")
+    check(not (base/"manifest.json").exists(), "use a new Step 2 campaign")
     context = slim_context()
+    check(context, "missing slim asset lock")
     if context:
         from slim import check_campaign
         _, receipt = check_campaign(base, a.suite, check_runtime=True)
@@ -86,7 +89,7 @@ def main():
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     manifest = dict(
         revision=commit, assets=sha(a.assets), model_order=list(K), modes=list(STEP2_MODES),
-        pilot_order=["libero_goal", "libero_10", "libero_spatial"],
+        pilot_order=["libero_goal"],
         tasks=list(range(10)), trials=list(range(5)), gpu=MAP,
     )
     with (base / "step2.lock").open("a") as lock:
@@ -98,6 +101,8 @@ def main():
         if a.scope == "pilot":
             check(not a.serial and a.phase != "all", "review sync separately; pilot dual only")
             smoke_gate(a.out.parent, manifest)
+            if a.phase == "compare":
+                phase_review(a.out, "sync")
         used = capacity(base, a.total_bytes, a.reserve)
         from smoke import disk_bytes
         check(used + a.bytes - (disk_bytes(a.out) if h else 0) <= a.total_bytes,

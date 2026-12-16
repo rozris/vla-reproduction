@@ -4,7 +4,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter_ns as now
 import numpy as np
-from tail_spec import STEP2_DYNAMIC_MODES, budget_for, TICK, check
+from tail_spec import STEP2_SCHEMAS, STEP2_DYNAMIC_MODES, budget_for, TICK, check
 
 
 def evaluate(c, capture, rpc, apply, emit, *, timeout=240):
@@ -63,7 +63,9 @@ def evaluate(c, capture, rpc, apply, emit, *, timeout=240):
                 active.extend((info,i,actions[i].copy()) for i in range(skip,k-suffix))
             emit(dict(event="drain" if drain else "install",rid=info["rid"],n=n,
                       send=send,received=recv,ready_v=ready,wait_ns=delay,v=v,skip=skip,suffix=suffix,elapsed=elapsed,
-                      take_start=begin,taken=taken,evidence=response["evidence"]))
+                      take_start=begin,taken=taken,evidence=response["evidence"],
+                      **(dict(rtt_ns=recv-send, replaced_active=0, m_rtt=0, late_arrival_steps=0)
+                         if not drain and c["experiment"] in STEP2_SCHEMAS else {})))
 
         while True:
             if not active:

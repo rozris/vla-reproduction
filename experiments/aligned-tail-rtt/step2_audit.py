@@ -1,9 +1,13 @@
 """Independent event-stream audit for Step 2 dynamic queue modes."""
 import statistics
 
-from step2_queue import compute_m_rtt
 from tail_audit import clocks
 from tail_spec import STEP2_DYNAMIC_MODES, TICK, budget_for, check
+
+
+def rounded_steps(rtt, period, k):
+    quotient, remainder = divmod(rtt, period)
+    return min(k - 1, quotient + int(2 * remainder >= period))
 
 
 def replay_step2(c, events):
@@ -63,7 +67,8 @@ def replay_step2(c, events):
                    ev["replaced_active"], ev["m_rtt"], ev["late_arrival_steps"])
                   == (ready, 0, v, 0, 0, 0, 0), "drain conservation")
         else:
-            m_rtt = compute_m_rtt(rtt, ctrl, k) if installed else 0
+            check(ev["rtt_ns"] == rtt, "RTT evidence")
+            m_rtt = rounded_steps(rtt, ctrl, k) if installed else 0
             replaced_active = 0
             late_steps = 0
             if mode == "rtt_drop_fifo":
@@ -113,6 +118,8 @@ def replay_step2(c, events):
     terminal = None
     for ev in it:
         kind = ev["event"]
+        check(not (actions and actions[-1]["success"]) or kind == "terminal", "post-success event")
+        check(n < budget or kind == "terminal", "post-budget event")
         if kind == "submit":
             if n > 0:
                 check(active_rem <= lead, "premature prefetch submit")
@@ -121,6 +128,7 @@ def replay_step2(c, events):
             check_receive(ev, drain=False)
         elif kind == "action":
             check(n < budget and active_rid is not None and active_rem > 0, "unexpected action")
+            check(active_rem > lead or in_flight is not None, "missing prefetch")
             r = requests[active_rid - 1]
             idx = active_idx
             offset = n - r["capture_n"] - idx

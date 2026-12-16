@@ -63,13 +63,10 @@ read -rp "研究室承認済・枠と事前監査を確認後のみ $suite/$cmd 
 test "$approval" = "$suite/$cmd"
 run "${args[@]}" --phase "$phase" --assets "$assets" --load-tag "$load" --deadline "$end" \
     --bytes "$cap" --total-bytes "$total" --reserve "$free" --gpu-authorized "${opts[@]}"
-rc=0
-run step2_protocol.py audit --root "$root" || rc=$?
+run step2_protocol.py audit --root "$root" --phase "$cmd"
 if [[ $cmd = sync ]]; then
-    test "$rc" = 2
     dest="$base/sync-report"
 else
-    test "$rc" = 0
     dest="$root-report"
 fi
 run "${args[@]}" --report --analysis "$dest"

@@ -178,7 +178,9 @@ class ObjectPlan(SuitePlan):
         super().__init__(schema, ALL_SUITES if schema in MULTI_SUITE_QUEUE_SCHEMAS else {"libero_object": 280}, (50,), {"pilot": 5})
 
     def condition(self, suite, model, mode, period, p, calibration=None, *, preview=False):
-        from object_spec import treatment
+        from object_spec import MODES, treatment
+        if self.schema in OBJECT_SCHEMAS:
+            check(mode in MODES, "unsupported Object treatment")
         if self.schema in P50_SCHEMAS:
             check(mode in P50_MODES, "unsupported p50 treatment")
         elif self.schema in STEP2_SCHEMAS:
@@ -222,9 +224,10 @@ def budget_for(c):
         check("suite" not in c and "budget" not in c,"unexpected Spatial override")
         return BUDGET
     if c["experiment"] in QUEUE_SCHEMAS:
-        from object_spec import treatment
+        from object_spec import MODES, treatment
         layout = DESIGNS[c["experiment"]]
-        check((layout.schema not in P50_SCHEMAS or c["mode"] in P50_MODES)
+        check((layout.schema not in OBJECT_SCHEMAS or c["mode"] in MODES)
+              and (layout.schema not in P50_SCHEMAS or c["mode"] in P50_MODES)
               and (layout.schema not in STEP2_SCHEMAS or c["mode"] in STEP2_MODES)
               and c["suite"] in layout.budgets and c["budget"]==layout.budgets[c["suite"]] and c["mode"]==c["condition_id"]
               and (c["period_mode"],c["p"])==treatment(c["mode"]), "Object budget/treatment")

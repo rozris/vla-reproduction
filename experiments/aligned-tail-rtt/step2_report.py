@@ -22,7 +22,7 @@ METRICS = (
 TABLES = ("trials", "tasks", "summary", "comparisons", "calibrations", "missing", "invalid", "rounds")
 FILES = ({t + ".csv" for t in TABLES}
          | {"coverage.json", "audit.json", "protocol.json", "code.sha",
-            "load_pairs.csv", "loads.json", "step2-manifest.json"})
+            "screening.json", "load_pairs.csv", "loads.json", "step2-manifest.json"})
 
 
 def enrich(root, h, rows):
@@ -116,6 +116,9 @@ def tables(rows, suites, scope):
                 complete = all(x["complete"] for x in ts)
                 duo.append(dict(
                     suite=suite, model=m, condition_id=c, planned=sum(x["planned"] for x in ts),
+                    **{key: sum(r[key] for r in rows if (r["suite"],r["model"],r["condition_id"]) == (suite,m,c))
+                       for key in ("replaced_active","prefix_drop","unused","later_wait_ns")},
+                    **{key: avg(ts,"all_"+key) for key in ("gen_over_v_per_s","gen_over_exec_rate")},
                     valid=valid, valid_sr=wins / valid if valid else None, complete=complete,
                     task_count=len(ts), sr=avg(ts, "sr") if complete else None,
                     excluded_tasks=sum(not x["successes"] for x in ts),
@@ -131,6 +134,28 @@ def tables(rows, suites, scope):
                 r["rank"] = 1 + sum(x["sr"] > r["sr"] for x in duo) if all(x["complete"] for x in duo) else None
             summary.extend(duo)
     return dict(tasks=tasks, summary=summary, comparisons=comparisons, missing=missing, trials=rows)
+
+
+def screen(summary):
+    """Descriptive Stage 2-A criteria only. Never feed results back to the scheduler."""
+    cells = {(r["model"], r["condition_id"]): r for r in summary}
+    if len(cells) != 12 or not all(r["suite"] == "libero_goal" and r["complete"]
+                                  and r["planned"] == 50 for r in summary):
+        return {"status": "unavailable"}
+    result = {}
+    for mode in MODES[1:]:
+        oft, pi = (cells[m, mode] for m in ("openvla_oft", "pi05"))
+        so, sp = (cells[m, "sync_k"] for m in ("openvla_oft", "pi05"))
+        key = "successful_task_mean_V_ns"
+        axes = dict(
+            sr_band=.65 <= oft["sr"] <= .82 and .76 <= pi["sr"] <= .88,
+            rank_and_drop=pi["sr"] > oft["sr"] and
+                sp["successes"] - pi["successes"] < so["successes"] - oft["successes"],
+            shorter_v=all(a[key] is not None and b[key] is not None and a[key] < b[key]
+                          for a,b in ((oft,so),(pi,sp))),
+            throughput=all(1.35 <= x["gen_over_exec_rate"] <= 1.60 for x in (oft,pi)))
+        result[mode] = dict(axes, meets_all=all(axes.values()))
+    return dict(status="descriptive", candidates=result)
 
 
 def report(roots, out, aggregate=False):
@@ -177,6 +202,8 @@ def report(roots, out, aggregate=False):
         suites=audits,
     )
     out.mkdir(parents=True)
+    if coverage["complete"] and not invalid and h["scope"] == "pilot":
+        publish(out / "screening.json", screen(data["summary"]))
     for key, items in data.items():
         with (out / (key + ".csv")).open("x") as f:
             csv_rows(f, items)
@@ -212,7 +239,8 @@ if __name__ == "__main__":
         export(a.run, a.out)
     else:
         for path in (a.serial, a.dual):
-            _, data, cov = audit(path)
+            from step2_protocol import phase_review
+            _, data, cov = phase_review(path, "dual" if path == a.dual else "serial")
             if path == a.dual:
                 check(all(any(r["peer_fraction"] > 0 for r in data if r["model"] == m) for m in MODELS), "no overlap")
         compare_loads(a.serial, a.dual, a.out, tuple(SPEC["schemas"]))

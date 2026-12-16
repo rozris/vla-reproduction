@@ -84,6 +84,11 @@ def mock_launch(a):
         save_load(session,pr,trace,begin,end,load)
 
     def predict(obs,task):
+        # Give all Step 2 mock requests the same compute cost. Otherwise loopback
+        # jitter alone can exceed the calibrated virtual budget on shared CI hosts.
+        if pr.get("experiment","").startswith("libero4_step2_queue_"):
+            from time import sleep
+            sleep(0.10)
         raw = np.full((k,7),-1.00805)
         if m==PI:return reference_inputs(m,obs,task),{},raw,raw
         canonical = raw.copy()

@@ -35,4 +35,4 @@ jobs:
           export HOME="$RUNNER_TEMP/p50-home"
           mkdir -p "$HOME/vla-reproduction/.venv-libero-h100/bin"
           ln -s "$(command -v python)" "$HOME/vla-reproduction/.venv-libero-h100/bin/python"
-          python -m unittest -v test_tail test_go test_libero4 test_energy test_energy_report_boundary test_object test_causal test_paper_protocol test_p50 test_p50_protocol test_slim_review
+          python -m unittest -v test_tail test_go test_libero4 test_energy test_energy_report_boundary test_object test_causal test_paper_protocol test_p50 test_p50_protocol test_slim_review test_step2

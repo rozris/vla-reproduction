@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
-from tail_spec import (MULTI_SUITE_QUEUE_SCHEMAS, QUEUE_SCHEMAS, ENERGY, DESIGNS, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
+from tail_spec import (STEP2_SCHEMAS, MULTI_SUITE_QUEUE_SCHEMAS, QUEUE_SCHEMAS, ENERGY, DESIGNS, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
                        encode, load_plan, make_plan, publish, read, sha, trials)
 
 BASE = Path.home()/"vla-reproduction"
@@ -173,6 +173,9 @@ def execute(root,plan,uid,ready):
         env.close()
         env = None
         result = audit(folder,plan,uid,create=True)
+        if plan["schema"] in STEP2_SCHEMAS:
+            from step2_protocol import timing
+            timing(plan["condition"]["mode"], result["summary"])
         publish(root/"ledger"/(uid.replace("/","-")+".json"),
                 dict(id=uid,attempt=folder.name,audit_sha=sha(folder/"audit.json"),
                      **({"seed":plan["profile"]["trial_seeds"][uid]} if plan["schema"] in MULTI_SUITE_QUEUE_SCHEMAS else {})))

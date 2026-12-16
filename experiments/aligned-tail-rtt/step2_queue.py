@@ -98,7 +98,7 @@ def evaluate_step2(c, capture, rpc, apply, emit, *, timeout=240, resolve_after=1
 
             active.extend((info, i, res["actions"][i].copy()) for i in range(skip, k))
             emit(dict(event="install", rid=info["rid"], n=n, send=res["send"], received=res["recv"],
-                      ready_v=ready, wait_ns=delay, v=v, skip=skip, suffix=0, elapsed=elapsed,
+                      rtt_ns=rtt_ns, ready_v=ready, wait_ns=delay, v=v, skip=skip, suffix=0, elapsed=elapsed,
                       replaced_active=replaced_active, m_rtt=m_rtt, late_arrival_steps=late_steps,
                       take_start=res["take_start"], taken=res["taken"], evidence=res["evidence"]))
 

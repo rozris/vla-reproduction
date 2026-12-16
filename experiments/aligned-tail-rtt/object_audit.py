@@ -44,6 +44,9 @@ def replay(c,events):
               r["submit_ns"]<=evidence["entered"]<=e["send"]<e["received"]<=
               evidence["trace_received"]<=evidence["saved"]<=e["taken"],"response identity/time")
         rtt = e["received"]-e["send"]
+        if not drain and c["experiment"] in STEP2_SCHEMAS:
+            check((e["rtt_ns"],e["replaced_active"],e["m_rtt"],e["late_arrival_steps"]) ==
+                  (rtt,0,0,0),"fixed-stride install evidence")
         ready = r["capture_v"]+rtt
         elapsed = n-r["capture_n"]
         skip = half if installed and not drain and mode in ("tail_a","tail_b") else 0
