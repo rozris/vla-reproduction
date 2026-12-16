@@ -6,7 +6,7 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from tail_spec import OBJECT_SCHEMAS, DESIGNS, FOUR_SCHEMAS, sha, ROOT, check, read, digest
+from tail_spec import QUEUE_SCHEMAS, DESIGNS, STRICT_ASSETS, FOUR_SCHEMAS, sha, ROOT, check, read, digest
 import local_runtime
 import pi_device
 from tail_wire import listen
@@ -39,7 +39,7 @@ def oft(folder, spec):
             return result
 
         proof = dict(profile=digest(spec),metadata=metadata,cuda=pi_device.cuda(spec["device"]))
-        if spec.get("experiment") in OBJECT_SCHEMAS:
+        if spec.get("experiment") in QUEUE_SCHEMAS:
             check(torch.cuda.device_count()==1 and torch.cuda.current_device()==0 and
                   torch.cuda.get_device_name(0)==spec["device"]["name"],"PyTorch allocation")
             proof["cuda"].update(torch_id=0,torch_count=1)
@@ -58,7 +58,7 @@ def oft(folder, spec):
                 "--gpu-authorized","--precision","bf16","--seed","7"]
     if spec.get("experiment") in DESIGNS:
         sys.argv.extend(["--suite",spec["suite"]])
-        if spec["experiment"] in FOUR_SCHEMAS:
+        if spec["experiment"] in STRICT_ASSETS:
             sys.argv.append("--verify-suite-stats")
     with patch.object(server,"serve",start):
         serve_oft.main()

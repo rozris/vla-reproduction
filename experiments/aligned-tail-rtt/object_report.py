@@ -35,7 +35,7 @@ def trial(path,uid,result,plan):
     pr=plan["profile"]
     c=plan["condition"]
     task,i=uid.split("/")
-    values=dict(suite=SUITE,model=pr["model"],condition_id=c["mode"],task=task,trial=i,uid=uid,
+    values=dict(suite=pr["suite"],model=pr["model"],condition_id=c["mode"],task=task,trial=i,uid=uid,
                 initial=cfg["initial"],seed=cfg["seed"],gpu=pr["device"],round_id=cfg["round_id"],
                 plan=plan["measurement_id"],calibration_sha=plan["calibration_sha"],
                 C_ns=c["control_period_ns"],F_ns=c["physics_period_ns"],actions_sha=digest([a["action"] for a in actions]),
@@ -84,7 +84,7 @@ def summary(rows,m,mode,planned):
     return out
 
 
-def report(out,h,dest):
+def report(out,h,dest,*,quiet=False):
     check(h,"no sweep")
     cals=calibrations(out,h) if all((out/m/"calibration.json").is_file() for m in K) else {}
     rows=[];missing=[];sums=[];tasks=[];loads=[]
@@ -133,17 +133,17 @@ def report(out,h,dest):
                 calibrations=[dict(model=m,pin=pin,R_ns=c["R_ns"],source=c["source"]) for m,(pin,c) in cals.items()]).items():
             with (dest/(name+".csv")).open("x") as f: csv_rows(f,table)
         publish(dest/"coverage.json",coverage)
-    print(json.dumps(coverage))
+    if not quiet: print(json.dumps(coverage))
     return rows,coverage
 
 
-def compare_loads(serial,dual,dest):
+def compare_loads(serial,dual,dest,schemas=None):
     """Use the same two board assignments sequentially, then concurrently."""
     from object_diag import header
     from object_spec import SERIAL
     check(not any(dest.is_relative_to(p) for p in (serial,dual)),"comparison outside measurements")
     left,right=header(serial),header(dual)
-    check(left["schema"]==SERIAL and right["schema"]==DUAL and
+    check((left["schema"],right["schema"])==(schemas or (SERIAL,DUAL)) and
           left["scope"]==right["scope"]=="smoke","serial and dual smoke only")
     for m in K:
         def controlled(h):

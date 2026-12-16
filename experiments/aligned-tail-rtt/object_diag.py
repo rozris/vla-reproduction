@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from tail_spec import (DESIGNS, GO_PLAN, K, ROOT, check, digest, go_tasks, load_plan,
+from tail_spec import (P50_SCHEMAS, P50_MODES, DESIGNS, GO_PLAN, K, ROOT, check, digest, go_tasks, load_plan,
                        publish, read, sha, validate_profile)
 from object_spec import DUAL, SERIAL, SCHEMAS, SUITE, allocation, modes, treatment
 
@@ -24,13 +24,18 @@ def plan_header(ps):
     check(set(ps)==set(K),"two models")
     first=ps["openvla_oft"]
     schema=first["experiment"]
-    check(schema in SCHEMAS,"Object schema")
+    check(schema in SCHEMAS+P50_SCHEMAS,"Object schema")
     for m,pr in ps.items():
         check(m==pr["model"] and pr["experiment"]==schema,"profile model/schema")
         validate_profile(pr,first["scope"])
         check(all(pr[f]==first[f] for f in ("initial","tasks","with_head","allocation_sha",
               "load","assets_sha","server_sha","revision","host","boot")),"different paired profile")
         check(pr["peer_device"]==ps[pr["peer_model"]]["device"],"peer changed")
+    if schema in P50_SCHEMAS:
+        suite=first["suite"]
+        check(all(p["suite"]==suite for p in ps.values()),"mixed suites")
+        return dict(schema=schema,suite=suite,scope=first["scope"],profiles=ps,
+                    conditions=list(P50_MODES),trials=DESIGNS[schema].trials(first["scope"]))
     return dict(schema=schema,scope=first["scope"],profiles=ps,conditions=list(modes(first["with_head"])),
                 trials=DESIGNS[schema].trials(first["scope"]))
 
@@ -96,7 +101,7 @@ def dispatch(a,h,run_group):
         def pending():
             return [m for m in K if len(audited(a.out,h["profiles"][m],mode))!=len(h["trials"])]
         left=pending()
-        for group in ([left] if h["schema"]==DUAL else [[m] for m in left]):
+        for group in ([left] if h["schema"] in (DUAL,P50_SCHEMAS[1]) else [[m] for m in left]):
             if group:
                 run_group(a,h,mode,group,pin)
         check(not pending(),"incomplete "+mode)
@@ -135,7 +140,11 @@ def measure(a,schema,indices):
     check(a.resume == a.out.exists() and (a.resume or a.phase!="compare"),"new root or explicit --resume")
     check(not (a.out/"STOP").exists(),"STOP")
     pin=sha(a.assets)
-    entries,tasks=inventory(a)
+    if schema in P50_SCHEMAS:
+        from p50_diag import verified_assets
+        entries,tasks=verified_assets(a,schema)
+    else:
+        entries,tasks=inventory(a)
     check(pin==sha(a.assets),"changed ledger")
     devices={}
     for m,i in indices.items():

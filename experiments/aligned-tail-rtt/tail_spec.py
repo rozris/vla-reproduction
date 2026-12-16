@@ -118,6 +118,8 @@ def make_plan(profile, scope, mode, period, p, cal_file=None):
     else:
         check(profile.get("suite",SUITE)==SUITE and "experiment" not in profile,"foreign profile")
         c = condition(profile["model"],mode,period,p,calibration)
+    if schema in P50_SCHEMAS:
+        c.update(H=c["K"],calibration_group=[profile[k] for k in ("suite","model","scope","allocation_sha")])
     body = dict(schema=schema,profile=profile,scope=scope,condition=c,
                 trials=DESIGNS[schema].trials(scope) if go else trials(scope),calibration_sha=pin,
                 calibration_path=str(cal_file.resolve()) if cal_file else None)
@@ -173,16 +175,18 @@ class SuitePlan:
 
 class ObjectPlan(SuitePlan):
     def __init__(self, schema):
-        super().__init__(schema, {"libero_object": 280}, (50,), {"pilot": 5})
+        super().__init__(schema, ALL_SUITES if schema in P50_SCHEMAS else {"libero_object": 280}, (50,), {"pilot": 5})
 
     def condition(self, suite, model, mode, period, p, calibration=None, *, preview=False):
-        from object_spec import SUITE, treatment
-        check(suite == SUITE and (period, p) == treatment(mode), "Object treatment")
+        from object_spec import treatment
+        if self.schema in P50_SCHEMAS:
+            check(mode in P50_MODES, "unsupported p50 treatment")
+        check(suite in self.budgets and (period, p) == treatment(mode), "Object treatment")
         base = condition(model, "aligned_tail" if p else "sync", period, p, calibration, preview=preview)
         k = K[model]
         first = k//2 if mode == "sync_d" else k
         stride = k if mode in ("sync_k", "fifo_k") else k//2
-        return dict(base, experiment=self.schema, suite=suite, budget=280, mode=mode,
+        return dict(base, experiment=self.schema, suite=suite, budget=self.budgets[suite], mode=mode,
                     condition_id=mode, first_take=first, steady_take=stride,
                     reference_D=k//2, calibration_group=model+"/sync_k" if p or mode=="sync_k" else None)
 
@@ -192,7 +196,11 @@ FOUR_PLAN = SuitePlan(FOUR,ALL_SUITES,(10,25,50),{"trials5":5,"trials10":10,"tri
 ENERGY_PLAN = SuitePlan(ENERGY, ALL_SUITES, FOUR_PLAN.levels, FOUR_PLAN.counts)
 DESIGNS = {d.schema:d for d in (GO_PLAN,FOUR_PLAN,ENERGY_PLAN)}
 OBJECT_SCHEMAS = ("object_queue_diag_v1", "object_queue_diag_dual_v1")
-DESIGNS.update({s:ObjectPlan(s) for s in OBJECT_SCHEMAS})
+P50_SCHEMAS = ("libero4_queue_p50_serial_v1","libero4_queue_p50_dual_v1")
+P50_MODES = ("sync_k","tail_b","fifo_k")
+QUEUE_SCHEMAS = OBJECT_SCHEMAS + P50_SCHEMAS
+STRICT_ASSETS = FOUR_SCHEMAS + P50_SCHEMAS
+DESIGNS.update({s:ObjectPlan(s) for s in QUEUE_SCHEMAS})
 go_trials = GO_PLAN.trials
 go_condition = GO_PLAN.condition
 
@@ -207,11 +215,13 @@ def budget_for(c):
     if "experiment" not in c:
         check("suite" not in c and "budget" not in c,"unexpected Spatial override")
         return BUDGET
-    if c["experiment"] in OBJECT_SCHEMAS:
+    if c["experiment"] in QUEUE_SCHEMAS:
         from object_spec import treatment
-        check(c["suite"]=="libero_object" and c["budget"]==280 and c["mode"]==c["condition_id"]
+        layout = DESIGNS[c["experiment"]]
+        check((layout.schema not in P50_SCHEMAS or c["mode"] in P50_MODES)
+              and c["suite"] in layout.budgets and c["budget"]==layout.budgets[c["suite"]] and c["mode"]==c["condition_id"]
               and (c["period_mode"],c["p"])==treatment(c["mode"]), "Object budget/treatment")
-        return 280
+        return c["budget"]
     layout = DESIGNS.get(c["experiment"])
     check(layout and c["suite"] in layout.budgets and c["budget"]==layout.budgets[c["suite"]]
           and ((c["mode"],c["period_mode"],c["p"])==("sync",FIXED,0) or
@@ -237,7 +247,7 @@ def go_tasks(suite,scope,layout=GO_PLAN):
             if task==t:
                 check(i<len(states),"missing initial state "+uid)
                 initial[uid] = state_hash(states[i])
-    if layout.schema in FOUR_SCHEMAS:
+    if layout.schema in STRICT_ASSETS:
         check_initial(initial)
     return dict(tasks=tasks,initial=initial)
 
@@ -274,7 +284,12 @@ def validate_profile(profile,scope):
         check_initial(profile["initial"])
         check(profile["seed_rule"]==SEED_RULE and profile["trial_seeds"]==
               {uid:independent_seed(profile,uid) for uid in ids},"trial seed contract")
-    if layout.schema in OBJECT_SCHEMAS:
+    if layout.schema in P50_SCHEMAS:
+        from tail_audit import trial_seed
+        check_initial(profile["initial"])
+        check(profile["with_head"] is False and profile["seed_rule"]=="object-go-legacy-seed-v1"
+              and profile["trial_seeds"]=={u:trial_seed(profile,u) for u in ids},"p50 seed contract")
+    if layout.schema in QUEUE_SCHEMAS:
         from object_spec import binding
         binding(profile)
     if layout.schema==ENERGY:

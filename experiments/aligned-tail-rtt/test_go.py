@@ -130,7 +130,8 @@ def mock_launch(a):
         publish(folder/"end-load.json",{})
         audit(folder,plan,uid,create=True)
         publish(root/"ledger"/(uid.replace("/","-")+".json"),
-                dict(id=uid,attempt=folder.name,audit_sha=sha(folder/"audit.json")))
+                dict(id=uid,attempt=folder.name,audit_sha=sha(folder/"audit.json"),
+                     **({"seed":pr["trial_seeds"][uid]} if pr.get("seed_rule")=="object-go-legacy-seed-v1" else {})))
 
 
 def dispatch_mock(path,phase,stop=False):

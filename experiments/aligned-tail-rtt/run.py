@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
-from tail_spec import (OBJECT_SCHEMAS, ENERGY, DESIGNS, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
+from tail_spec import (P50_SCHEMAS, QUEUE_SCHEMAS, ENERGY, DESIGNS, budget_for, task_identity, K, CALIBRATED, FIXED, HERE, ROOT, STAGE, SUITE, check, condition, digest,
                        encode, load_plan, make_plan, publish, read, sha, trials)
 
 BASE = Path.home()/"vla-reproduction"
@@ -86,7 +86,7 @@ def open_trial(folder,plan,uid,ready,world,language,renderer,load):
     from websockets.sync.client import connect
     from tail_wire import Client, TIMEOUT, MAX_BYTES
     from tail_audit import trial_seed
-    if plan["schema"] in OBJECT_SCHEMAS:
+    if plan["schema"] in QUEUE_SCHEMAS:
         from object_queue import evaluate
     else:
         from timeline import evaluate
@@ -99,7 +99,7 @@ def open_trial(folder,plan,uid,ready,world,language,renderer,load):
         task = profile["tasks"][uid.split("/")[0]]
         check(task["language"]==language,"instruction drift")
         cfg.update(suite=profile["suite"],task=task)
-    if plan["schema"] in OBJECT_SCHEMAS:
+    if plan["schema"] in QUEUE_SCHEMAS:
         stage = Path(os.environ["OBJECT_ROUND"])
         cfg.update(round_id=stage.name,round_sha=sha(stage/"round.json"))
     publish(folder/"configuration.json",cfg)
@@ -161,7 +161,7 @@ def execute(root,plan,uid,ready):
         np.random.seed(7)
         env,language = create_libero_env(suite.get_task(t),resolution=256)
         stabilize(env,initial)
-        if plan["schema"] in OBJECT_SCHEMAS:
+        if plan["schema"] in QUEUE_SCHEMAS:
             from object_physics import ObjectWorld
             world = ObjectWorld(env,plan["condition"]["physics_ticks"])
         else:
@@ -174,7 +174,8 @@ def execute(root,plan,uid,ready):
         env = None
         result = audit(folder,plan,uid,create=True)
         publish(root/"ledger"/(uid.replace("/","-")+".json"),
-                dict(id=uid,attempt=folder.name,audit_sha=sha(folder/"audit.json")))
+                dict(id=uid,attempt=folder.name,audit_sha=sha(folder/"audit.json"),
+                     **({"seed":plan["profile"]["trial_seeds"][uid]} if plan["schema"] in P50_SCHEMAS else {})))
         print(uid,result["summary"],flush=True)
     except BaseException as exc:
         publish(folder/"invalid.json",dict(id=uid,reason=repr(exc)))
@@ -217,9 +218,11 @@ def worker(session):
                 from go_assets import ready_binding
                 ready_binding(profile,ready["proof"])
             load_end = time.perf_counter_ns()
+        if plan["schema"] in P50_SCHEMAS:
+            ready.update(load_begin_ns=load_start,load_end_ns=load_end)
         if plan["schema"]==ENERGY:
             save_load(session,profile,trace,load_start,load_end,ready)
-        if plan["schema"] in OBJECT_SCHEMAS:
+        if plan["schema"] in QUEUE_SCHEMAS:
             from object_process import model_ready
             model_ready(profile)
         elapsed = []
@@ -306,7 +309,7 @@ def launch(a):
             p = profile_for(a)
         hw.oft_active(RUNS,p["device"])
         plan = make_plan(p,a.scope,a.mode,a.period_mode,a.overlap_pct,a.calibration)
-        if plan["schema"] not in OBJECT_SCHEMAS and (root.parent.parent/"sweep.json").exists() and a.mode!="sync":
+        if plan["schema"] not in QUEUE_SCHEMAS and (root.parent.parent/"sweep.json").exists() and a.mode!="sync":
             check(read(root.parent/"sync/plan.json")["profile"]==p,"different sync profile")
         if a.resume:
             check(read(root/"plan.json")==plan,"resume profile mismatch")
@@ -334,11 +337,11 @@ def launch(a):
                 env["PYTHONPATH"] = os.pathsep.join(map(str,[ROOT/"openvla-oft",ROOT/"LIBERO"]))
                 env["MEASUREMENT_PHASE"] = plan["scope"]+" "+root.name
                 used = disk_bytes(root)
-                if plan["schema"] in OBJECT_SCHEMAS:
+                if plan["schema"] in QUEUE_SCHEMAS:
                     used = disk_bytes(root.parent.parent)
                 check(used<a.bytes and shutil.disk_usage(root).free>=a.reserve+a.bytes-used and
                       time.time()+240<end,"insufficient capacity or time")
-                if plan["schema"] in OBJECT_SCHEMAS:
+                if plan["schema"] in QUEUE_SCHEMAS:
                     from object_process import ready_barrier
                     ready_barrier(a,root,plan)
                 supervise([sys.executable,HERE/"run.py","--worker",session],env,p["device"]["uuid"],root,

@@ -1,0 +1,12 @@
+{
+  "schemas":["libero4_queue_p50_serial_v1","libero4_queue_p50_dual_v1"],
+  "budget":{"libero_spatial":220,"libero_goal":300,"libero_object":280,"libero_10":520},
+  "order":["libero_goal","libero_10","libero_spatial"],
+  "horizons":{"openvla_oft":8,"pi05":10},
+  "modes":["sync_k","tail_b","fifo_k"],
+  "scopes":{"smoke":["0/0","6/0"],"pilot":[10,5]},
+  "physical_ns":50000000,"tick_ns":2000000,
+  "seed_rule":"object-go-legacy-seed-v1",
+  "assumption":"consume old queue before installing, virtual wait with frozen physics",
+  "energy":"not_measured","paper_equivalence":"unconfirmed"
+}

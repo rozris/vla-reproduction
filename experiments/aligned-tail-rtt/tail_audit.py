@@ -5,7 +5,7 @@ import math
 import json
 import statistics
 import numpy as np
-from tail_spec import K, OBJECT_SCHEMAS, ENERGY, CAL, CAL50, FIXED, SCHEMA, DESIGNS, FOUR_SCHEMAS, independent_seed, budget_for, SUITE, TICK, check, digest, read, sha, publish
+from tail_spec import K, QUEUE_SCHEMAS, ENERGY, CAL, CAL50, FIXED, SCHEMA, DESIGNS, FOUR_SCHEMAS, independent_seed, budget_for, SUITE, TICK, check, digest, read, sha, publish
 
 
 def clocks(c):
@@ -232,7 +232,7 @@ def audit(root,plan,uid,*,create=False):
     check(not (root/"invalid.json").exists(),"invalid attempt")
     calibration_binding(plan)
     events = [json.loads(line) for line in (root/"events.jsonl").read_text().splitlines()]
-    if plan["schema"] in OBJECT_SCHEMAS:
+    if plan["schema"] in QUEUE_SCHEMAS:
         from object_audit import replay as diagnostic_replay
         summary,req,actions = diagnostic_replay(plan["condition"],events)
     else:
@@ -252,7 +252,7 @@ def audit(root,plan,uid,*,create=False):
     profile = plan["profile"]
     check(cfg["id"]==uid and cfg["measurement"]==plan["measurement_id"] and
           profile["initial"][uid]==cfg["initial"] and cfg["seed"]==trial_seed(profile,uid),"trial binding")
-    if plan["schema"] in OBJECT_SCHEMAS:
+    if plan["schema"] in QUEUE_SCHEMAS:
         from object_audit import round_binding
         round_binding(root,plan,cfg,summary,actions)
     if plan["schema"] in FOUR_SCHEMAS:
@@ -346,5 +346,7 @@ def done(root,plan):
         check(uid in plan["trials"] and f.stem==uid.replace("/","-") and uid not in result and
               folder.resolve().parent==root.resolve()/"attempts" and
               sha(folder/"audit.json")==entry["audit_sha"],"ledger identity")
+        if plan["profile"].get("seed_rule")=="object-go-legacy-seed-v1":
+            check(entry["seed"]==trial_seed(plan["profile"],uid),"ledger seed")
         result[uid] = audit(folder,plan,uid)
     return result

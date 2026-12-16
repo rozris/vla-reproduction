@@ -84,6 +84,10 @@ def rendezvous(stage, spec, commands, guard, *, loaded=True):
         gates = [("ready","start")] + ([("loaded","evaluate")] if loaded else [])
         while True:
             codes = {m:p.poll() for m,p in children.items()}
+            if "total_bytes" in spec and not gates and (out/"STOP").exists() and None in codes.values():
+                guard()
+                time.sleep(.15)
+                continue
             check(all(c in (0,None) for c in codes.values()), f"supervisor error {codes}, logs {stage}")
             guard()
             if gates:
@@ -130,6 +134,8 @@ def run_group(a, h, mode, models, sweep_pin):
         check(time.time()<end-25,"allocation expired")
         check(sha(out/"sweep.json")==sweep_pin, "sweep changed")
         if time.monotonic()-last >= 2:
+            if getattr(a,"total_bytes",None):
+                capacity(out.parents[1],a.total_bytes,a.reserve)
             capacity(out,a.bytes,a.reserve)
             last=time.monotonic()
 
@@ -140,6 +146,8 @@ def run_group(a, h, mode, models, sweep_pin):
     spec=dict(parent_pid=os.getpid(),mode=mode, models=models, approval=a.gpu_authorized, assets=str(a.assets.resolve()),
               deadline=a.deadline,cap=a.bytes,reserve=a.reserve,sweep=sweep_pin,
               profile={m:digest(h["profiles"][m]) for m in models})
+    if getattr(a,"total_bytes",None):
+        spec.update(total_bytes=a.total_bytes)
     publish(stage/"round.json",spec)
     commands={}
     for model in models:

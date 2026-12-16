@@ -1,6 +1,6 @@
 """Independent index arithmetic for Object. No dependency on the queue implementation."""
 import statistics
-from tail_spec import TICK, budget_for, check
+from tail_spec import P50_SCHEMAS, TICK, budget_for, check
 from object_spec import DUAL, K
 from tail_audit import clocks
 
@@ -135,6 +135,8 @@ def replay(c,events):
 
 
 def round_binding(folder,plan,cfg,summary,actions):
+    if plan["schema"] in P50_SCHEMAS:
+        check(actions[0]["horizon"]>10+plan["profile"]["budget"],"internal horizon")
     for n,a in enumerate(actions,1):
         check(a["task_success"] is a["env_done"] is a["success"] and a["core_done"] is False
               and a["horizon"]==actions[0]["horizon"] and a["horizon"]>a["timestep"]==n+10
@@ -161,7 +163,7 @@ def round_binding(folder,plan,cfg,summary,actions):
           and sweep["profiles"][model]==plan["profile"] and spec["profile"][model]==digest(plan["profile"])
           and sha(stage/"round.json")==cfg["round_sha"] and model in spec["models"]
           and len(set(spec["models"]))==len(spec["models"]) and set(spec["models"])<=set(K)
-          and (plan["schema"]==DUAL or spec["models"]==[model]),"wrong supervisor session")
+          and (plan["schema"] in (DUAL,P50_SCHEMAS[1]) or spec["models"]==[model]),"wrong supervisor session")
     for m in spec["models"]:
         token=digest(sweep["profiles"][m])
         check(read(stage/(m+".loaded"))["profile"]==token==spec["profile"][m]
