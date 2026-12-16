@@ -8,7 +8,7 @@ from statistics import mean,median
 import numpy as np
 from comparison import csv_rows
 from source_audit import audited,check_files
-from tail_spec import CAL50,check,publish,read,sha
+from tail_spec import CAL50,SCHEMA,SUITE,check,publish,read,sha
 
 METRICS=("translation_l2","rotation_l2","gripper_abs","side_mismatch")
 
@@ -100,22 +100,70 @@ def condition_data(root,wt):
     return steps,chunks,trials,sorted(set(plan["trials"])-set(rows))
 
 
-def report(root,out,wt=None):
+def expected_b(root,spatial_baseline=False):
+    """Enumerate declared B cells before looking at surviving condition files."""
+    from tail_spec import GO_PLAN, FOUR_PLAN, ENERGY_PLAN, K, trials
+    from go_sweep import check_header
+    path=root/"sweep.json"
+    sweep=read(path) if path.is_file() else {}
+    if spatial_baseline:
+        # v3's full sweep includes p25. Only p10 and p50 were required in the
+        # baseline study; the separately approved supplement is not missing.
+        check(not sweep or (sweep["schema"]==SCHEMA and sweep["scope"]=="study"),
+              "expected a Spatial v3 study")
+        return {root/m/f"cal_phys50_{p}"/"plan.json": (SUITE,m,p,"study",trials("study"),None)
+                for m in K for p in (10,50)}
+    for layout in (GO_PLAN,FOUR_PLAN,ENERGY_PLAN):
+        if sweep.get("schema")==layout.schema+".sweep":
+            scope=sweep["scope"]
+            profiles=check_header(root,scope,layout)
+            return {root/key/layout.folders[p]/"plan.json":
+                    (suite,model,p,scope,layout.trials(scope),profiles[key])
+                    for key,(suite,model) in layout.groups.items() for p in layout.levels}
+    return {}
+
+
+def report(root,out,wt=None,*,spatial_baseline=False):
     root,out=root.resolve(),out.resolve()
     check(not out.is_relative_to(root),"report outside source")
     coverage=dict(source=str(root),planned=0,read=0,conditions=[],gripper="sign: + close, - open, 0 neutral",
                   delta="predicted minus applied, switch=new minus previous")
+    expected=expected_b(root,spatial_baseline)
+    coverage["planned"]=sum(len(cell[4]) for cell in expected.values())
     tables=[[],[],[]]
-    for path in sorted(root.rglob("plan.json")):
+    seen=set()
+    # Canonical locations take precedence over any copies, whatever the sort order.
+    extra=sorted(set(root.rglob("plan.json"))-expected.keys())
+    for path in [*expected,*extra]:
         try:
-            plan=read(path)
-            if plan.get("condition",{}).get("period_mode")!=CAL50 or plan["condition"]["mode"]!="aligned_tail":
+            cell=expected.get(path)
+            if cell and not path.is_file():
+                coverage["conditions"].append(dict(root=str(path.parent),status="missing",
+                    planned=len(cell[4]),missing=cell[4],read=0,reason="missing B plan.json"))
                 continue
-            item=dict(root=str(path.parent),source_sha=plan["profile"]["revision"],plan_sha=sha(path),
+            pin=sha(path)
+            plan=read(path)
+            c=plan["condition"]
+            if c.get("period_mode")!=CAL50 or c.get("mode")!="aligned_tail":
+                check(not cell,"not the declared B condition")
+                continue
+            identity=(plan["profile"]["suite"],c["model"],c["p"])
+            if cell:
+                check(identity==cell[:3] and plan["scope"]==cell[3] and plan["trials"]==cell[4]
+                      and (plan["profile"]==cell[5] if cell[5] is not None else plan["schema"]==SCHEMA),
+                      "B condition does not match sweep")
+            check(identity not in seen,"duplicate B condition; use a single measurement root")
+            check(cell or not expected or (spatial_baseline and identity[0]==SUITE
+                  and identity[2]==25 and plan["scope"]=="study" and plan["schema"]==SCHEMA),
+                  "unexpected B condition outside declared sweep")
+            seen.add(identity)
+            item=dict(root=str(path.parent),source_sha=plan["profile"]["revision"],plan_sha=pin,
                       planned=len(plan["trials"]))
-            coverage["planned"]+=item["planned"]
+            if not cell:coverage["planned"]+=item["planned"]
             try:
                 *data,missing=condition_data(path.parent,wt)
+                check(pin==sha(path),"changed B plan while reading")
+                check(len(data[-1])+len(missing)==item["planned"],"B trial accounting")
                 for dest,table in zip(tables,data):dest.extend(table)
                 item.update(status="PASS" if not missing else "incomplete",missing=missing,read=len(data[-1]))
                 coverage["read"]+=len(data[-1])
@@ -141,7 +189,8 @@ if __name__=="__main__":
     p.add_argument("--root",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--source-wt",type=Path)
+    p.add_argument("--spatial-baseline",action="store_true",help="require both Spatial v3 models at p10/p50")
     a=p.parse_args()
-    result=report(a.root,a.out,a.source_wt)
+    result=report(a.root,a.out,a.source_wt,spatial_baseline=a.spatial_baseline)
     print(json.dumps(result))
     if result["status"]!="PASS":raise SystemExit(2)

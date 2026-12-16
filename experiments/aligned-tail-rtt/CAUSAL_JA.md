@@ -4,19 +4,24 @@
 
 ## 1. 新規worktreeとCPU検査
 
-新しいtmuxセッションのBashで実施する。既存の測定中の作業ツリーや出力先には書き込まない。
+新しいtmuxセッションのBashで実施する。既存の測定中の作業ツリーや出力先には書き込まない。以下はベース版 `8e583e56` に同梱パッチを適用し、専用のローカルコミットを作る例。すでに適用済みなら、新しいworktreeで `SHA=$(git rev-parse HEAD)` を設定し `cd` 以降を実施する。
 
 ```bash
 set -euo pipefail
 BASE="$HOME/vla-reproduction"
 REPO="$BASE/vla-reproduction"
 BR=experiments/object-causal-dual-20261216
-read -rp '納品された40桁のSHA ' SHA
-[[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+BASE_SHA=8e583e56696904fadb4e4c58a8e77f95c853fc25
+PATCH="$HOME/H100_prefix_audit.patch"
+test -f "$PATCH"
 git -C "$REPO" fetch origin "refs/heads/$BR"
-test "$(git -C "$REPO" rev-parse FETCH_HEAD)" = "$SHA"
-WT="$BASE/causal-${SHA:0:12}"
-git -C "$REPO" worktree add --detach "$WT" "$SHA"
+test "$(git -C "$REPO" rev-parse FETCH_HEAD)" = "$BASE_SHA"
+WT="$BASE/causal-audit-${BASE_SHA:0:12}"
+git -C "$REPO" worktree add --detach "$WT" "$BASE_SHA"
+git -C "$WT" apply --check "$PATCH"
+git -C "$WT" apply --index "$PATCH"
+git -C "$WT" commit -m "Check declared Prefix coverage and resolve frozen run inputs"
+SHA=$(git -C "$WT" rev-parse HEAD)
 cd "$WT/experiments/aligned-tail-rtt"
 test -z "$(git status --porcelain)"
 test -f "$BASE/h100-state/libero-config/config.yaml"
@@ -41,14 +46,18 @@ git -C "$REPO" worktree list
 # 必要な場合だけ実行
 # git -C "$REPO" worktree add --detach "$BASE/audit-v3" "$V3"
 # git -C "$REPO" worktree add --detach "$BASE/audit-go" "$GO"
-read -rp 'Spatial study の絶対パス（openvla_oft と pi05 の親） ' STUDY
-read -rp 'GO pilot の元の絶対パス ' RUN
+STUDY=$(bash h100.sh causal_paths.py study)
+RUN=$(bash h100.sh causal_paths.py go)
 EXTRA="$D/spatial-extra"
 SP=(bash h100.sh spatial_plan.py --study "$STUDY" --extra "$EXTRA")
 "${SP[@]}" --dry-run
 bash h100.sh prefix_report.py --root "$RUN" --out "$D/prefix-go"
-bash h100.sh prefix_report.py --root "$STUDY" --out "$D/prefix-spatial"
+bash h100.sh prefix_report.py --root "$STUDY" --spatial-baseline --out "$D/prefix-spatial"
 ```
+
+`causal_paths.py` は標準の `h100-runs/aligned-tail-ab-*/study`、`h100-runs/go-b-*/pilot` を読み取り専用で探索し、旧版SHA・対象・校正元の整合する候補が一つの場合だけ返す。候補がない、複数ある、または標準外のパスの場合は該当コマンドに `--study /path/to/study` または `--go /path/to/pilot` を追加する。最新のディレクトリを自動採用しない。パス確認は以降の元版監査の代わりにはならない。
+
+PrefixはGOの `sweep.json` を照合し、p10/p50の8条件（pilotなら400件）を予定分母とする。Spatialの `--spatial-baseline` は両モデルのp10/p50を必須とし、p25は実在するときだけ数える。条件全体の欠落は `missing`、wire欠落は `unavailable`。同じsuite・model・pの重複も不合格とし、二重に加算しない。単一条件だけ調べるときはその条件ディレクトリを `--root` にして `--spatial-baseline` を付けない。宣言のない部分集合のPASSはその範囲に限り、Study全体の完了を意味しない。
 
 Spatialは各モデルのsync・fixed_50・cal_phys50_10・cal_phys50_50各100件を前提として検査する。必須群不足や破損はconflictで停止。追加はcal_10/25/50とcal_phys50_25のみで最大800件。旧版の校正からC・Fを復元する。追加先は必ず専用の新規rootにする。元の部分完了条件は監査済み試行だけ追加先へ複製し旧版のresumeで補うため、容量に複製分も含める。imports.jsonに記録した同一監査SHAの複製だけを一度数える。元と追加で独立に完了した重複UIDは拒否する。旧版の資産・GPU・profileの実在照合は実行直前にも行う。
 
@@ -59,7 +68,7 @@ PrefixはBのみを対象とし、観測時点から採用までの先頭L予測
 承認済みの `go_b_v1.assets` 台帳からObjectの両モデルを再検査する。作成は [GOの手順](GO_JA.md) を参照。4 Suite用台帳・旧測定セル・既存校正値の流用は不可。OFTはObject専用BF16 H8、π0.5はpi05_libero BF16 H10。新規取得・更新はしない。
 
 ```bash
-read -rp '承認済みGO assets.jsonの絶対パス ' ASSETS
+ASSETS=$(bash h100.sh causal_paths.py assets --go "$RUN")
 test -f "$ASSETS"
 OD=(bash h100.sh object_diag.py)
 MAP=(--gpu-map openvla_oft=0,pi05=1)
@@ -79,6 +88,8 @@ DS=("${OD[@]}" --scope smoke --out "$D/dual" "${MAP[@]}" "${HEAD_OPT[@]}")
 PILOT=("${OD[@]}" --scope pilot --out "$D/pilot" "${MAP[@]}" "${HEAD_OPT[@]}")
 "${PILOT[@]}" --assets "$ASSETS" --check-assets
 ```
+
+GOのpilotと同じ親の `assets.json` に対し、承認欄・全グループ・pilotに保存された台帳SHA・各profileのSHAを照合する。別の保存先なら `--assets /path/to/assets.json` を明示する。承認は新規作成しない。パス解決後も上の `--check-assets` は必須。GPUの実行承認は別に必要。
 
 空ディレクトリでのDry Runは書込みなし。allocation_checked=false、未校正のCと方式AのFはnull。Smokeは各モデルでTask 0,6のTrial 0、pilotは各Task 0〜9のTrial 0〜4。同じTask順、初期状態SHA、言語、seedを方式間で照合する。GOと同じseed 7、env_seed 0、安定化10回、Warmup 2回と乱数復元。280適用まで。K=8/10、p50のL=D=4/5。
 

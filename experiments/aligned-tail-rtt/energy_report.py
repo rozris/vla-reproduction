@@ -9,7 +9,44 @@ from tail_spec import ENERGY_PLAN, check, publish
 METRICS = ("P_ns","V_ns","W_ns","generation_efficiency","mean_rtt_ns","evaluation_energy_j","inclusive_energy_j",
            "mean_power_w","virtual_normalized_w","generated_per_j","applied_per_j",
            "received_per_j","generated_inclusive_per_j","applied_inclusive_per_j",
-           "generated_per_wall_s","applied_per_wall_s","generated_per_virtual_s","applied_per_virtual_s")
+           "generated_per_wall_s","applied_per_wall_s","generated_per_virtual_s","applied_per_virtual_s",
+           "received_evaluation_per_wall_s","generated_inclusive_per_wall_s")
+BOUNDARY_FIELDS = ("evaluation_wall_ns","inclusive_wall_ns",
+                   "received_evaluation_per_wall_s","generated_inclusive_per_wall_s")
+
+
+def wall_interval(trial, label):
+    begin, end = (trial.get(f"{label}_{side}_ns") for side in ("start","end"))
+    return (begin,end) if type(begin) is type(end) is int and begin < end else None
+
+
+def boundary_metrics(row, trial):
+    """Report-only: do not change receipts or use V in place of a missing wall span."""
+    result = dict.fromkeys(BOUNDARY_FIELDS)
+    evaluation = wall_interval(trial,"evaluation")
+    if evaluation is None:
+        return result
+    begin,end = evaluation
+    w = end-begin
+    if row.get("W_ns", w) != w:
+        return result
+    result["evaluation_wall_ns"] = w
+    received = trial.get("received_by_terminal")
+    generated = row.get("generated")   # PASS replay checked a response for every issued request.
+    if type(received) is int and received >= 0:
+        result["received_evaluation_per_wall_s"] = received*1e9/w
+    inclusive = wall_interval(trial,"inclusive")
+    if inclusive is None or inclusive[0] != begin or inclusive[1] < end:
+        return result
+    if row.get("drain_ns", inclusive[1]-end) != inclusive[1]-end:
+        return result
+    if (trial.get("drain_start_ns", end),trial.get("drain_end_ns", inclusive[1])) != (end,inclusive[1]):
+        return result
+    wi = inclusive[1]-begin
+    result["inclusive_wall_ns"] = wi
+    if type(generated) is int and generated >= 0:
+        result["generated_inclusive_per_wall_s"] = generated*1e9/wi
+    return result
 
 
 def enrich(data,coverage,profiles,results):
@@ -24,7 +61,9 @@ def enrich(data,coverage,profiles,results):
         info = results[key,p][uid]["energy"]
         trial = info["trial"]
         # 'mode' in trials.csv is the control mode, not the monitor switch.
+        matched = boundary_metrics(r,trial)
         r.update({k:v for k,v in trial.items() if k!="mode"})
+        r.update(matched)
         session = key,p,trial["load_session"]
         check(launches.setdefault(session,info["load"])==info["load"],"startup evidence changed")
         groups.setdefault((key,p,r["task"]),[]).append(r)
@@ -36,7 +75,7 @@ def enrich(data,coverage,profiles,results):
         wins = [r for r in items if r["success"]]
         task["energy_valid"] = sum(r["evaluation_energy_j"] is not None for r in items)
         for k in METRICS:
-            vals = [r[k] for r in wins if r[k] is not None]
+            vals = [r[k] for r in wins if r.get(k) is not None]
             task["success_"+k] = mean(vals) if vals else None
             task["success_n_"+k] = len(vals)
         tasks.setdefault((key,p),[]).append(task)

@@ -1,0 +1,338 @@
+{
+  "schema": "beyond-llm-paper-protocol-v1",
+  "source": {
+    "identifier": "arXiv:2610.05062v2",
+    "url": "https://arxiv.org/pdf/2610.05062v2"
+  },
+  "paper": {
+    "models": {
+      "gr00t_n16": {
+        "K": 16,
+        "denoising_steps": 4
+      },
+      "pi05": {
+        "K": 10,
+        "denoising_steps": 10
+      },
+      "openvla_oft": {
+        "K": 8,
+        "denoising_steps": null
+      },
+      "cosmos_policy": {
+        "K": 16,
+        "denoising_steps": 25
+      }
+    },
+    "platforms": [
+      "rtx4090",
+      "thor",
+      "orin"
+    ],
+    "scope": {
+      "tasks_per_suite": 10,
+      "trials_per_task": 30,
+      "episodes": 43200,
+      "task_groups": {
+        "short": [
+          "libero_goal",
+          "libero_spatial",
+          "libero_object"
+        ],
+        "long": [
+          "libero_10"
+        ]
+      }
+    },
+    "units": {
+      "published_timing_ms_decimal_places": 1,
+      "percent_denominator": 100
+    },
+    "overlap_pct": [
+      10,
+      25,
+      50
+    ],
+    "calibration": {
+      "rtt_statistic": "mean_of_sync_episode_max_rtt",
+      "headroom": [
+        3,
+        2
+      ]
+    },
+    "facts": [
+      {
+        "id": "closed_loop_shape",
+        "reference": "§3.1 Table 2; §5.1",
+        "claim": "Official LIBERO-finetuned checkpoints; batch one; K is action commands per inference, not denoising steps."
+      },
+      {
+        "id": "request_trigger",
+        "reference": "§5.1 Eqs. 4–5, Fig. 11",
+        "claim": "One action per control interval from a FIFO; trigger a prefetch with ceil(K×p) actions left."
+      },
+      {
+        "id": "rtt",
+        "reference": "§5.1 Table 7, Eq. 5",
+        "claim": "Average the per-episode maximum synchronous request RTT; observation transfer, server pre/postprocessing and compiled inference are in scope."
+      },
+      {
+        "id": "staleness",
+        "reference": "§2.2 Eq. 1",
+        "claim": "Age is elapsed time from observation capture to execution of a derived action."
+      },
+      {
+        "id": "runtime",
+        "reference": "§5.1, Fig. 11",
+        "claim": "MuJoCo 3.3.2 client and WebSocket model server; RTX 4090 default DVFS; Jetson platforms at maximum clocks."
+      },
+      {
+        "id": "reporting",
+        "reference": "§5.1–5.2 Fig. 12",
+        "claim": "Show success rate, average episode time and energy separately for Short and Long."
+      }
+    ],
+    "interpretations": [
+      {
+        "id": "figure_tail",
+        "reference": "§2.2 Fig. 2 vs §5.1 Fig. 11",
+        "claim": "Fewer drawn actions in asynchronous rows motivate testing tail adoption; a FIFO diagram does not determine the indices inserted."
+      },
+      {
+        "id": "control_to_physics",
+        "reference": "§5.1 Eqs. 4–5, Fig. 11",
+        "claim": "Using one calibrated interval for simulated physics and scheduling is a candidate interpretation, not a proven MuJoCo integration setting."
+      }
+    ],
+    "unspecified": [
+      {
+        "id": "handoff_exact_indices",
+        "reference": "§2.2, §5.1",
+        "claim": "No executable index rule for early, on-time or late responses."
+      },
+      {
+        "id": "timing",
+        "reference": "§2.2, §5.1–5.2, Fig. 12",
+        "claim": "Exact simulator substep size, wall/virtual/physics clock mapping, stalled simulator implementation and Figure 12 episode timing/denominator are not fixed here."
+      },
+      {
+        "id": "trial_reconstruction",
+        "reference": "§3.1, §5.1",
+        "claim": "Exact state IDs, seeds, checkpoint revisions and termination implementation are not specified by the scope tables."
+      }
+    ],
+    "table7_unit_ns": 100000,
+    "table7_columns": [
+      "RTTmax",
+      "C10",
+      "C25",
+      "C50"
+    ],
+    "table7": {
+      "gr00t_n16": {
+        "rtx4090": [
+          1428,
+          1071,
+          535,
+          268
+        ],
+        "thor": [
+          1267,
+          951,
+          475,
+          238
+        ],
+        "orin": [
+          2068,
+          1551,
+          776,
+          388
+        ]
+      },
+      "pi05": {
+        "rtx4090": [
+          1361,
+          2041,
+          680,
+          408
+        ],
+        "thor": [
+          1806,
+          2708,
+          903,
+          542
+        ],
+        "orin": [
+          4573,
+          6860,
+          2287,
+          1372
+        ]
+      },
+      "openvla_oft": {
+        "rtx4090": [
+          1487,
+          2230,
+          1115,
+          558
+        ],
+        "thor": [
+          3068,
+          4601,
+          2301,
+          1150
+        ],
+        "orin": [
+          5282,
+          7922,
+          3961,
+          1981
+        ]
+      },
+      "cosmos_policy": {
+        "rtx4090": [
+          4429,
+          3322,
+          1661,
+          830
+        ],
+        "thor": [
+          10230,
+          7672,
+          3836,
+          1918
+        ],
+        "orin": [
+          25584,
+          19188,
+          9594,
+          4797
+        ]
+      }
+    }
+  },
+  "local": {
+    "purpose": "diagnostic_only",
+    "source_schema": [
+      "object_queue_diag_v1",
+      "object_queue_diag_dual_v1"
+    ],
+    "suite": "libero_object",
+    "models": [
+      "openvla_oft",
+      "pi05"
+    ],
+    "scope": {
+      "smoke": {
+        "task_ids": [
+          0,
+          6
+        ],
+        "trials_per_task": 1
+      },
+      "pilot": {
+        "task_ids": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "trials_per_task": 5
+      }
+    },
+    "H_definition": "generated controller horizon; equal to K in the local Object diagnostic only",
+    "budget_actions": 280,
+    "fixed_action_ns": 50000000,
+    "mujoco_tick_ns": 2000000,
+    "seed": 7,
+    "env_seed": 0,
+    "warmups": 2,
+    "stabilize": 10,
+    "queue": {
+      "pending_requests_max": 1,
+      "late_response": "stall_virtual_and_freeze_physics",
+      "terminal_pending": "drain_without_install",
+      "units": "zero_based_source_index"
+    },
+    "clocks": {
+      "P": "applied×F",
+      "V": "applied×C + virtual install waits",
+      "W": "host monotonic start-to-terminal; separate drain"
+    },
+    "modes": {
+      "sync_k": {
+        "p": 0,
+        "C": "fixed",
+        "F": "fixed",
+        "first": "K",
+        "steady": "K",
+        "prefix_drop": "0",
+        "suffix_drop": "0",
+        "offset": "0"
+      },
+      "tail_a": {
+        "p": 50,
+        "C": "eq5_ceil_tick",
+        "F": "C",
+        "first": "K",
+        "steady": "D",
+        "prefix_drop": "L",
+        "suffix_drop": "0",
+        "offset": "0"
+      },
+      "tail_b": {
+        "p": 50,
+        "C": "eq5_ceil_tick",
+        "F": "fixed",
+        "first": "K",
+        "steady": "D",
+        "prefix_drop": "L",
+        "suffix_drop": "0",
+        "offset": "0"
+      },
+      "fifo_k": {
+        "p": 50,
+        "C": "eq5_ceil_tick",
+        "F": "fixed",
+        "first": "K",
+        "steady": "K",
+        "prefix_drop": "0",
+        "suffix_drop": "0",
+        "offset": "L"
+      },
+      "sync_d": {
+        "p": 0,
+        "C": "fixed",
+        "F": "fixed",
+        "first": "D",
+        "steady": "D",
+        "prefix_drop": "0",
+        "suffix_drop": "K-D",
+        "offset": "0"
+      },
+      "head_d": {
+        "p": 50,
+        "C": "eq5_ceil_tick",
+        "F": "fixed",
+        "first": "K",
+        "steady": "D",
+        "prefix_drop": "0",
+        "suffix_drop": "K-D",
+        "offset": "L",
+        "optional": true
+      }
+    },
+    "differences": [
+      "local GPU and compilation path differ",
+      "local in-host loopback is not the paper deployment",
+      "one suite, two models, p50 controls only",
+      "local 2ms ceiling is not Table 7's decimal presentation",
+      "no energy claim from this audit"
+    ]
+  }
+}

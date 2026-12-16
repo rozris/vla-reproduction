@@ -138,3 +138,5 @@ done
 * NVML累積mJは起動時および試行開始時に可否を調べ、対応時は別時刻で読み、補間した差分をJで併記。未対応、リセット、増分なしは理由を保存する。主指標は電力積分。H100の電力値は約1秒の平均を反映し得る。短いDrainなどの精度や境界を越える平滑化に注意。モデル単独や瞬時値を表さない。
 * trials.csv の evaluation_energy_j をE、inclusive_energy_jをDrain込みとする。mean_power_wはE/W、virtual_normalized_wはE/V（各時間は秒換算）。generated_per_jの分子は全発行要求×Kで、Drain中に届く生成分を含む。received_per_jは終端までの受信分、applied_per_jは適用数。Drain込みの分母を使った生成・適用効率も併記する。
 * tasks.csvのsuccess_*は成功試行の有効値の平均、summary.csvのequal_task_success_*はそのTask等重み平均。成功なし・指標欠測だけのTaskは除き、success_n_*とsuccess_tasks_*で分母を示す。Action throughputは生成・適用数を壁時計秒または仮想秒で割った値。generation_efficiencyは生成数×仮想制御周期/V。物理時間Pは適用数×50 ms、Vは仮想待機を含む。WとDrainの合計は別に計算できる。
+
+* 境界をそろえた壁時計スループットは `received_evaluation_per_wall_s`（終端までの受信行数 / 評価Wall時間）、`generated_inclusive_per_wall_s`（終端回収を含む全生成行数 / 評価＋DrainのWall時間）。分母は `evaluation_wall_ns` / `inclusive_wall_ns` に記録する。実測の壁時計境界が欠落または不整合なら空欄とし、仮想時間Vで代用しない。従来の `generated_per_wall_s` は終端回収込みの生成数を評価時間で割った指標として温存する。新列は分析CSVのみであり、校正や過去の監査台帳には変更を加えない。
