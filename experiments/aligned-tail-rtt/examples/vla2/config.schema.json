@@ -1,0 +1,498 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "H100 closed-loop CLI v2, input contract",
+  "description": "The command's semantic compiler also validates decimal units, candidate lengths, GPU routing and state inventory.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "suite": {
+      "$ref": "#/$defs/axis"
+    },
+    "model": {
+      "$ref": "#/$defs/axis"
+    },
+    "tasks": {
+      "$ref": "#/$defs/axis"
+    },
+    "trials": {
+      "$ref": "#/$defs/axis"
+    },
+    "policy": {
+      "$ref": "#/$defs/axis"
+    },
+    "gpu_map": {
+      "$ref": "#/$defs/axis"
+    },
+    "metrics": {
+      "$ref": "#/$defs/axis"
+    },
+    "overlap_pct": {
+      "$ref": "#/$defs/axis"
+    },
+    "lead_actions": {
+      "$ref": "#/$defs/axis"
+    },
+    "switch": {
+      "$ref": "#/$defs/axis"
+    },
+    "skip": {
+      "$ref": "#/$defs/axis"
+    },
+    "bounds": {
+      "$ref": "#/$defs/axis"
+    },
+    "round": {
+      "$ref": "#/$defs/axis"
+    },
+    "trigger_offset": {
+      "$ref": "#/$defs/axis"
+    },
+    "skip_offset": {
+      "$ref": "#/$defs/axis"
+    },
+    "switch_delay_actions": {
+      "$ref": "#/$defs/axis"
+    },
+    "scope": {
+      "$ref": "#/$defs/axis"
+    },
+    "take": {
+      "$ref": "#/$defs/axis"
+    },
+    "order": {
+      "$ref": "#/$defs/axis"
+    },
+    "indices": {
+      "$ref": "#/$defs/axis"
+    },
+    "preset": {
+      "enum": [
+        "long-pilot",
+        "paper-grid",
+        "custom",
+        "legacy-tail-ab",
+        "legacy-p50",
+        "legacy-step2a"
+      ]
+    },
+    "profile": {
+      "enum": [
+        "h100-dual"
+      ]
+    },
+    "gpus": {
+      "enum": [
+        0,
+        1,
+        "0",
+        "1",
+        "both"
+      ]
+    },
+    "load": {
+      "enum": [
+        "serial",
+        "dual"
+      ]
+    },
+    "dispatch_unit": {
+      "enum": [
+        "task",
+        "condition"
+      ]
+    },
+    "trace": {
+      "enum": [
+        "summary",
+        "events",
+        "full"
+      ]
+    },
+    "order_mode": {
+      "enum": [
+        "fixed",
+        "shuffle"
+      ]
+    },
+    "assets": {
+      "type": [
+        "string",
+        "integer",
+        "number"
+      ]
+    },
+    "rtt_file": {
+      "type": [
+        "string",
+        "integer",
+        "number"
+      ]
+    },
+    "rtt_table": {
+      "enum": [
+        "paper"
+      ]
+    },
+    "rtt_source": {
+      "enum": [
+        "auto"
+      ]
+    },
+    "platform": {
+      "enum": [
+        "rtx4090",
+        "thor",
+        "orin"
+      ]
+    },
+    "physics_ms": {
+      "enum": [
+        "50",
+        "control",
+        50
+      ]
+    },
+    "physics_round": {
+      "enum": [
+        "ceil",
+        "error"
+      ]
+    },
+    "quantize": {
+      "enum": [
+        "ceil",
+        "exact"
+      ]
+    },
+    "wait_policy": {
+      "enum": [
+        "strict",
+        "record"
+      ]
+    },
+    "seed": {
+      "type": [
+        "string",
+        "integer",
+        "number"
+      ]
+    },
+    "multiplier": {
+      "type": [
+        "string",
+        "integer",
+        "number"
+      ]
+    },
+    "rtt_ms": {
+      "type": [
+        "string",
+        "integer",
+        "number"
+      ]
+    },
+    "control_ms": {
+      "type": [
+        "string",
+        "integer",
+        "number"
+      ]
+    },
+    "energy_interval_ms": {
+      "type": [
+        "string",
+        "integer",
+        "number"
+      ]
+    },
+    "budget": {
+      "type": [
+        "string",
+        "integer",
+        "number"
+      ]
+    },
+    "bytes_per_trial": {
+      "type": [
+        "string",
+        "integer",
+        "number"
+      ]
+    },
+    "all_leads": {
+      "const": true
+    },
+    "ops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "take": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "order": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "first",
+              "subsequent",
+              "all"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "order"
+            ]
+          },
+          {
+            "required": [
+              "take"
+            ]
+          }
+        ]
+      }
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "switch": {
+            "$ref": "#/properties/switch"
+          },
+          "skip": {
+            "$ref": "#/properties/skip"
+          },
+          "bounds": {
+            "$ref": "#/properties/bounds"
+          },
+          "round": {
+            "$ref": "#/properties/round"
+          },
+          "trigger_offset": {
+            "$ref": "#/properties/trigger_offset"
+          },
+          "skip_offset": {
+            "$ref": "#/properties/skip_offset"
+          },
+          "switch_delay_actions": {
+            "$ref": "#/properties/switch_delay_actions"
+          },
+          "scope": {
+            "$ref": "#/properties/scope"
+          },
+          "take": {
+            "$ref": "#/properties/take"
+          },
+          "order": {
+            "$ref": "#/properties/order"
+          },
+          "indices": {
+            "$ref": "#/properties/indices"
+          },
+          "ops": {
+            "$ref": "#/properties/ops"
+          },
+          "overlap_pct": {
+            "$ref": "#/properties/overlap_pct"
+          },
+          "lead_actions": {
+            "$ref": "#/properties/lead_actions"
+          },
+          "all_leads": {
+            "$ref": "#/properties/all_leads"
+          },
+          "policy": {
+            "$ref": "#/properties/policy"
+          },
+          "suite": {
+            "$ref": "#/properties/suite"
+          },
+          "model": {
+            "$ref": "#/properties/model"
+          },
+          "physics_ms": {
+            "$ref": "#/properties/physics_ms"
+          },
+          "physics_round": {
+            "$ref": "#/properties/physics_round"
+          },
+          "multiplier": {
+            "$ref": "#/properties/multiplier"
+          },
+          "quantize": {
+            "$ref": "#/properties/quantize"
+          },
+          "wait_policy": {
+            "$ref": "#/properties/wait_policy"
+          },
+          "budget": {
+            "$ref": "#/properties/budget"
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "indices",
+              "skip"
+            ]
+          },
+          {
+            "required": [
+              "indices",
+              "skip_offset"
+            ]
+          },
+          {
+            "required": [
+              "indices",
+              "round"
+            ]
+          },
+          {
+            "required": [
+              "multiplier",
+              "control_ms"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "rtt_file",
+              "rtt_ms"
+            ]
+          },
+          {
+            "required": [
+              "rtt_file",
+              "rtt_table"
+            ]
+          },
+          {
+            "required": [
+              "rtt_file",
+              "rtt_source"
+            ]
+          },
+          {
+            "required": [
+              "rtt_file",
+              "control_ms"
+            ]
+          },
+          {
+            "required": [
+              "rtt_ms",
+              "rtt_table"
+            ]
+          },
+          {
+            "required": [
+              "rtt_ms",
+              "rtt_source"
+            ]
+          },
+          {
+            "required": [
+              "rtt_ms",
+              "control_ms"
+            ]
+          },
+          {
+            "required": [
+              "rtt_table",
+              "rtt_source"
+            ]
+          },
+          {
+            "required": [
+              "rtt_table",
+              "control_ms"
+            ]
+          },
+          {
+            "required": [
+              "rtt_source",
+              "control_ms"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "lead_actions",
+              "all_leads"
+            ]
+          },
+          {
+            "required": [
+              "lead_actions",
+              "overlap_pct"
+            ]
+          },
+          {
+            "required": [
+              "all_leads",
+              "overlap_pct"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "dependentRequired": {
+    "rtt_table": [
+      "platform"
+    ],
+    "platform": [
+      "rtt_table"
+    ]
+  },
+  "$defs": {
+    "axis": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "minItems": 1
+        }
+      ]
+    }
+  }
+}

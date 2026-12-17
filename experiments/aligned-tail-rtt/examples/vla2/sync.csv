@@ -1,0 +1,6 @@
+episode_id,request_id,rtt_ns,phase
+a,0,999000000,warmup
+a,1,80000000,eval
+a,2,120000000,eval
+b,1,90000000,eval
+b,2,100000000,eval

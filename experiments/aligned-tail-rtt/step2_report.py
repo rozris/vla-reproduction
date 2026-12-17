@@ -119,7 +119,7 @@ def tables(rows, suites, scope):
                     **{key: sum(r[key] for r in rows if (r["suite"],r["model"],r["condition_id"]) == (suite,m,c))
                        for key in ("replaced_active","prefix_drop","unused","later_wait_ns")},
                     **{key: avg(ts,"all_"+key) for key in ("gen_over_v_per_s","gen_over_exec_rate")},
-                    valid=valid, valid_sr=wins / valid if valid else None, complete=complete,
+                    valid=valid, successes=wins, valid_sr=wins / valid if valid else None, complete=complete,
                     task_count=len(ts), sr=avg(ts, "sr") if complete else None,
                     excluded_tasks=sum(not x["successes"] for x in ts),
                     max_late_arrival_steps=max((x["max_late_arrival_steps"] for x in ts), default=0),

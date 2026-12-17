@@ -1,0 +1,9 @@
+{
+  "preset": "long-pilot",
+  "profile": "h100-dual",
+  "gpus": "both",
+  "dispatch_unit": "task",
+  "wait_policy": "strict",
+  "trace": "events",
+  "metrics": "timing,actions"
+}
