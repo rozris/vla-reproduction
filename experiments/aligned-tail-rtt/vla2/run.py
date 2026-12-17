@@ -105,7 +105,10 @@ def batches(topo, jobs):
 
 
 def validate_rounds(area, records):
-    for path in (area/'rounds').glob('*/round.json'):
+    paths = sorted((area/'rounds').glob('*/round.json'))
+    check(paths, 'missing Smoke rounds')
+    all_seen = set()
+    for path in paths:
         rd = checked(path)
         end = checked(path.parent/'end.json')
         check(end['success'] and end['round_sha']==rd['sha256'], 'failed or changed Smoke round')
@@ -115,6 +118,9 @@ def validate_rounds(area, records):
         check(len(set(seen))==len(seen) and set(seen)<=records.keys() and
               sorted(seen)==sorted(u for b in rd['blocks'].values() for a in b for u in a),
               'bad completed worker set')
+        check(all_seen.isdisjoint(seen), 'duplicate Smoke uid across rounds')
+        all_seen.update(seen)
+    check(all_seen == records.keys(), 'unmatched Smoke round uids')
 
 
 def smoke_gate(root,plan,topo,site):

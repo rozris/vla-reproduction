@@ -13,7 +13,7 @@ import uuid
 
 from vla2 import audit, dispatch, engine, hardware, ledger, plan, report
 from vla2.base import GPU, K, MS, checked, locked, publish, read, sha
-from vla2.run import batches, run, smoke_gate
+from vla2.run import batches, run, smoke_gate, validate_rounds
 from vla2.worker import claim, connect_trial
 
 OFT='openvla_oft'
@@ -29,6 +29,47 @@ def who(job,topo,i=None):
 
 def snapshot(path):
     return {str(p):sha(p) for p in path.rglob('*') if p.is_file()}
+
+
+class SmokeRounds(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.area = Path(tmp.name)
+
+    def add_round(self, name, *uids):
+        stage = self.area/'rounds'/name
+        (stage/'lane').mkdir(parents=True)
+        rd = locked(dict(workers={'lane':{}}, blocks={PI:[list(uids)]}))
+        publish(stage/'round.json', rd)
+        publish(stage/'end.json', locked(dict(success=True, round_sha=rd['sha256'])))
+        publish(stage/'lane'/'completed.json', locked(dict(uids=list(uids))))
+
+    def test_disjoint_rounds(self):
+        self.add_round('first', 'a', 'b')
+        self.add_round('second', 'c')
+        validate_rounds(self.area, dict.fromkeys('abc'))
+
+    def test_duplicate_across_rounds(self):
+        self.add_round('first', 'a', 'b')
+        self.add_round('second', 'b', 'c')
+        with self.assertRaisesRegex(ValueError, 'duplicate Smoke'):
+            validate_rounds(self.area, dict.fromkeys('abc'))
+
+    def test_uncovered_record(self):
+        self.add_round('first', 'a')
+        with self.assertRaisesRegex(ValueError, 'unmatched Smoke'):
+            validate_rounds(self.area, dict.fromkeys('ab'))
+
+    def test_unknown_uid(self):
+        self.add_round('first', 'a', 'b')
+        with self.assertRaisesRegex(ValueError, 'bad completed worker set'):
+            validate_rounds(self.area, {'a':None})
+
+    def test_missing_rounds(self):
+        (self.area/'rounds').mkdir()
+        with self.assertRaisesRegex(ValueError, 'missing Smoke rounds'):
+            validate_rounds(self.area, {})
 
 
 class Fixture(unittest.TestCase):
