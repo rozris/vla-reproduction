@@ -120,11 +120,35 @@ def supervise(cmd,env,uuid,root,reserved,timeout,budget,*,device=None):
 
 
 def disk_bytes(path):
-    total=0
-    for p in path.rglob("*"):
+    """Best-effort size during concurrent temporary trace cleanup; never hide I/O errors."""
+    total = 0
+    stack = [os.fspath(path)]
+    vanished = (FileNotFoundError, NotADirectoryError)
+    while stack:
+        current = stack.pop()
         try:
-            if p.is_file() and not p.is_symlink():total+=p.stat().st_size
-        except FileNotFoundError:continue
+            # Also skip a linked root or a directory replaced since it was queued.
+            if os.path.islink(current):
+                continue
+            with os.scandir(current) as entries:
+                while True:
+                    try:
+                        entry = next(entries)
+                    except StopIteration:
+                        break
+                    except vanished:
+                        continue
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except vanished:
+                        continue
+        except vanished:
+            continue
     return total
 
 

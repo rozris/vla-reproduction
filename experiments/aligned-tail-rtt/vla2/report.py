@@ -12,10 +12,12 @@ import tempfile
 
 from .base import (ALL_SUITES, check, csvlist, decimal, dec, digest, ids, new_root, publish, read)
 from .ledger import jobs_for, location, routed, scan
+from .observation import settings, phase_ms
 from .plan import load
 from .timing import levels
 
-TIMES = ('P_ns','V_ns','W_ns','first_wait_ns','later_wait_ns','G_over_V_per_s','G_over_W_per_s','Q','energy_j')
+TIMES = ('P_ns','V_ns','W_ns','first_wait_ns','later_wait_ns','G_over_V_per_s','G_over_W_per_s','Q','energy_j',
+         'mean_age_p_ns','mean_effective_age_p_ns','mean_phase_adjusted_age_p_ns')
 
 
 def avg(rows, key):
@@ -82,7 +84,8 @@ def summarize(rows):
     by_condition = defaultdict(list)
     tasks, summary = [], []
     def key(row):
-        return {k:row[k] for k in ('condition','suite','model','policy','requested_pct','L','C_ns','F_ns')}
+        return {k:row[k] for k in ('condition','suite','model','policy','requested_pct','L','C_ns','F_ns',
+                'obs_source','obs_delay_actions','native_sensor_phase_ms','exploratory')}
     for (cid,t), items in per_task.items():
         task = dict(key(items[0]),task=t,**metrics(items))
         tasks.append(task)
@@ -106,7 +109,8 @@ def comparisons(rows, conditions, compare, pair_by):
     for (s,m),cells in by.items():
         for a,b in combinations(cells,2):
             ca,cb = conditions[a],conditions[b]
-            same_method = ca['recipe']==cb['recipe'] and ca['physics_ms']==cb['physics_ms']
+            same_method = (ca['recipe']==cb['recipe'] and ca['physics_ms']==cb['physics_ms']
+                           and settings(ca)==settings(cb))
             if compare:
                 if ca['policy']==compare[1] and cb['policy']==compare[0]:
                     a,b,ca,cb = b,a,cb,ca
@@ -124,8 +128,12 @@ def comparisons(rows, conditions, compare, pair_by):
             both = [(x,y) for x,y in valid if x["success"] and y["success"]]
             left = sum(x["success"] and not y["success"] for x,y in valid)
             right = sum(y["success"] and not x["success"] for x,y in valid)
+            left_source,left_delay = settings(ca)
+            right_source,right_delay = settings(cb)
             info = dict(suite=s,model=m,left=a,right=b,left_policy=ca['policy'],right_policy=cb['policy'],
-                        left_p=ca["requested_pct"],right_p=cb["requested_pct"])
+                        left_p=ca["requested_pct"],right_p=cb["requested_pct"],same_method=same_method,
+                        left_obs_source=left_source,right_obs_source=right_source,
+                        left_obs_delay_actions=left_delay,right_obs_delay_actions=right_delay)
             for x,y in valid:
                 pairs.append(dict(info, task=x['task'],trial=x['trial'],seed=x['seed'],initial=x['initial'],
                                   left_success=x['success'],right_success=y['success'],
@@ -162,7 +170,7 @@ def document(root, options, *, brief=False):
     plan = load(root)
     topo = routed(plan, options)
     smoke = options.get('smoke',False)
-    records,cal,rt,bad = scan(root,plan,topo,smoke)
+    records,cal,rt,bad = scan(root,plan,topo,smoke,with_ages=not brief)
     conditions = cal['conditions'] if cal else plan['conditions']
     history = defaultdict(list)
     for event in sorted(bad,key=lambda x:x['started_ns']):
@@ -184,7 +192,11 @@ def document(root, options, *, brief=False):
         rec = records.get(uid)
         events = history[uid]
         uncommitted = sum(e['category']=='uncommitted' for e in events)
-        row = dict(j,policy=c['policy'],requested_pct=c['requested_pct'],effective_pct=c['effective_pct'],
+        source,delay = settings(c)
+        row = dict(j,obs_source=source,obs_delay_actions=delay,native_sensor_phase_ms=phase_ms(source),
+                   exploratory=c['exploratory'],policy=c['policy'],
+                   requested_pct=c['requested_pct'],effective_pct=c['effective_pct'],
+                   mean_age_p_ns=None,mean_effective_age_p_ns=None,mean_phase_adjusted_age_p_ns=None,
                    K=c['K'],L=c['L'],T=c['T'],C_ns=c['C_ns'],F_ns=c['F_ns'],R_ns=c.get('R_ns'),
                    valid=bool(rec),success=None,attempts_before_valid=len(events),
                    prior_failure=any(e.get('terminal_success') is False for e in events),
@@ -194,6 +206,8 @@ def document(root, options, *, brief=False):
         if rec:
             d = rec['device']
             row.update(rec['result'])
+            if not brief:
+                row.update(rec['ages'])
             row.update(gpu_uuid=d['uuid'],gpu_index=d['index'],worker_id=d['worker_id'],round_id=d['round_id'],
                        gpu_topology=topo['gpu_topology'],load=topo['load'],attempt=rec['attempt'])
             if rec.get('energy'):
@@ -219,19 +233,25 @@ def document(root, options, *, brief=False):
         c = conditions[row['condition']]
         category = 'Long' if c['suite']=='libero_10' else 'Short'
         key = (category,c['model'],c['policy'],c['L'],digest(c['recipe']),c['physics_ms'],c['fixed_ms'],
-               c['multiplier'],c['quantize'],c['wait_policy'])
+               c['multiplier'],c['quantize'],c['wait_policy'],*settings(c))
         grouped[key].append(row)
     groups = []
     for key, items in grouped.items():
         suites = sorted({x['suite'] for x in items})
         name = key[0] if key[0]=='Long' or len(suites)==3 else 'Short partial: '+','.join(suites)
         groups.append(dict(group=name,model=key[1],policy=key[2],L=key[3],suites=suites,
+                           obs_source=key[-2],obs_delay_actions=key[-1],native_sensor_phase_ms=phase_ms(key[-2]),
+                           exploratory=any(x['exploratory'] for x in items),
                            conditions=sorted({x['condition'] for x in items}),**balanced(items)))
     return dict(coverage=coverage,summary=summary,tasks=task_rows,groups=groups,trials=rows,missing=missing,
                 invalid=invalid,pairs=pairs,comparisons=deltas,calibrations=cal['calibrations'] if cal else {},
                 interpretation=dict(platform=('H100 NVL only' if rt['site']['runtime']=='H100' else
                                                 rt['site']['runtime']) if rt else 'unmeasured',
                   axes='P physical, V virtual, W elapsed; ns. G: received by terminal, post-terminal separate.',
+                  observation='Action means: age_p_ns=(n-submit.n)*F; effective_age_p_ns='
+                              '(n-max(0,submit.n-delay))*F. Phase-adjusted estimate only: subtract '
+                              'native_sensor_phase_ms (-2 ms for robosuite 1.4.1 native, 0 for scratch). '
+                              'Nondefault observations are exploratory. Per-boundary sampling affects W.',
                   speed='G/V and G/W per second; Q=G*C/V dimensionless',
                   rates='sr only when complete; valid_sr provisional; Wilson interval for pooled valid trials',
                   times='success only; mean within task then task-equal, zero-success tasks excluded and counted',

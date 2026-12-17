@@ -19,6 +19,7 @@ from .base import (ROOT, check, checked, digest, locked, publish, read, sha)
 from .engine import evaluate
 from .hardware import guard
 from .ledger import commit_record
+from . import observation
 from .plan import load
 from tail_spec import FOUR_PLAN, task_identity
 
@@ -69,10 +70,11 @@ def connect_trial(folder, ready, job, c, world, language, profile, trace_mode):
         # levels keep only their digests after verifying the packets in flight.
         with (nullcontext(folder) if trace_mode=='full' else TemporaryDirectory(dir=folder)) as work:
             client = Client(ws,Path(work),job["model"],init)
-            observation = world.capture()
+            warmup_obs = (world.warmup_capture() if isinstance(world, observation.Observer)
+                          else world.capture())
             warm = []
             for rid in (-1,0):
-                r = client(rid,observation)
+                r = client(rid,warmup_obs)
                 r.pop("actions")
                 warm.append(r)
             publish(folder/"warmup.json",warm)
@@ -118,15 +120,22 @@ def execute(area, rt, plan, session, p, ready, job, condition):
         np.random.seed(job['seed'])
         env,language = create_libero_env(task,resolution=256)
         check(language==p['tasks'][str(t)]['language'], 'instruction drift')
-        stabilize(env,initial)
+        native0 = stabilize(env,initial)
         world = ObjectWorld(env,condition['physics_ticks'])
         check(world.core.horizon>world.core.timestep+condition["budget"],'insufficient environment horizon')
         renderer = pi_device.active_display.current(world)
+        source, delay = observation.settings(condition)
+        diagnostic = (source, delay) != observation.DEFAULT
+        if diagnostic:
+            world = observation.Observer(world, native0, source, delay)
+        del native0
         before = sample_device(dev)
         events,energy = connect_trial(trial,ready,job,condition,world,language,p,plan['config']['trace'])
         after = sample_device(dev)
         env.close()
         env = None
+        if diagnostic:
+            publish(trial/'observation.json', world.evidence(events))
         files = {f.name:sha(f) for f in trial.iterdir() if f.is_file()}
         wire = {str(e['rid']):e['evidence']['sha256'] for e in events if e['event'] in ('drain','install')}
         proof = locked(dict(uid=job['uid'],session=session.name,renderer=renderer,wire=wire,files=files,

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from .audit import replay
+from . import observation
 from .base import (GPU, VERSION, check, checked, compact, digest, locked, publish, read, sha)
 from .dispatch import topology
 from .plan import load, make, merge, save
@@ -182,13 +183,25 @@ def verify_record(area, plan, rt, record, job, condition):
               ready['identity']==digest(ready['proof']), 'model or server evidence drift')
         from go_assets import ready_binding
         ready_binding(profile,ready['proof'])
-        for name, expected in proof['files'].items():
-            check(Path(name).name==name and sha(trial/name)==expected, 'trial file drift: '+name)
-        check(all(x['evidence']['sha256']==proof['wire'][str(x['rid'])]
-                  for x in record['events'] if x['event'] in ('install','drain')), 'wire receipt mismatch')
+        verify_trial_files(trial, proof, condition, record['events'])
 
 
-def scan(root, plan, topo, smoke=False, *, seen=()):
+def verify_trial_files(trial, proof, condition, events):
+    source, delay = observation.settings(condition)
+    diagnostic = (source, delay) != observation.DEFAULT
+    sidecar = trial/'observation.json'
+    check((sidecar.name in proof['files']) == diagnostic and
+          sidecar.is_file() == diagnostic and not sidecar.is_symlink(),
+          'missing, linked or unexpected observation evidence')
+    for name, expected in proof['files'].items():
+        check(Path(name).name==name and sha(trial/name)==expected, 'trial file drift: '+name)
+    if diagnostic:
+        observation.verify_log(read(sidecar), source, delay, events)
+    check(all(x['evidence']['sha256']==proof['wire'][str(x['rid'])]
+              for x in events if x['event'] in ('install','drain')), 'wire receipt mismatch')
+
+
+def scan(root, plan, topo, smoke=False, *, seen=(), with_ages=False):
     """Recompute the synchronous seal before trusting any asynchronous UID."""
     root = root.resolve()
     check(root not in seen, 'cyclic parent chain')
@@ -206,7 +219,8 @@ def scan(root, plan, topo, smoke=False, *, seen=()):
         parent = Path(ref['root'])
         other = load(parent)
         check(other['sha256']==ref['plan_sha'], 'parent changed')
-        saved,cal,prt,parent_invalid = scan(parent,other,topo,seen=(*seen,root))
+        saved,cal,prt,parent_invalid = scan(parent,other,topo,seen=(*seen,root),
+                                           with_ages=with_ages)
         check(cal and cal['sha256']==ref['resolved_sha'] and (not rt or rt['site']==prt['site']),
               'parent calibration or host changed')
         for uid,pin in ref['receipts'].items():
@@ -233,6 +247,9 @@ def scan(root, plan, topo, smoke=False, *, seen=()):
             rec = checked(path)
             verify_record(area,plan,rt,rec,j,c)
             records[uid] = {k:v for k,v in rec.items() if k not in ('events','energy_proof')}
+            if with_ages:
+                # Read-only projection, not part of the signed result or replay contract.
+                records[uid]['ages'] = observation.age_summary(c, rec['events'])
     invalid = []
     committed = {r["attempt"] for r in records.values()}
     for f in sorted((area/'attempts').glob('*/attempt.json')):

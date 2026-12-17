@@ -44,6 +44,15 @@ def main():
                         assert data['cumulative']=={'B':300,'C':500,'D':700}
                     if command[0]=='plan' and 'paper-grid' in command:
                         assert data['planned']==16800
+                    if command[0]=='preview' and '--obs-source' in command:
+                        rows = data['preview']
+                        assert len(rows)==8 and len({(r['obs_source'],r['obs_delay_actions']) for r in rows})==8
+                        assert all(r['actions']==rows[0]['actions'] for r in rows)
+                    if command[0]=='plan' and '--obs-source' in command:
+                        assert data['planned']==500
+                    if command[0]=='plan' and any(x.endswith('/observation.json') for x in command):
+                        assert data['planned']==600 and len(data['conditions'])==12
+                        assert all(r['wait_policy']=='strict' for r in data['conditions'])
                     if command[0]=='preview' and 'swap-first' in command:
                         assert data['preview'][0]['chunks'][1]==[5,4,6,7]
                     if command[0]=='preview' and '--rtt-file' in command:

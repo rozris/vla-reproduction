@@ -86,7 +86,8 @@ def preview(settings):
         delays = [dec(x)*MS for x in csvlist(requests)]
         check(all(x.denominator==1 for x in delays), 'mock requests must be positive whole ns')
     for c in campaign['conditions'].values():
-        row = dict(c)
+        row = dict(c, obs_source=c.get('obs_source', 'scratch'),
+                   obs_delay_actions=c.get('obs_delay_actions', 0))
         if c['status']=='resolved':
             scale = c.get('R_ns') or c['C_ns']
             seq = [int(x) for x in delays] if requests else [max(1,round(Fraction(scale)))]
@@ -98,7 +99,13 @@ def preview(settings):
                        actions=[[e['rid'],e['index']] for e in events if e['event']=='action'],
                        chunks=[e['indices'] for e in events if e['event']=='install'])
         result.append(row)
-    return dict(preview=result,notice='Synthetic RTT only; not a success-rate prediction')
+    notice = 'Synthetic RTT only; not a success-rate prediction'
+    diagnostics = dict.fromkeys((r['obs_source'], r['obs_delay_actions']) for r in result
+                                if r['obs_source'] != 'scratch' or r['obs_delay_actions'])
+    if diagnostics:
+        notice += '; exploratory observation source/delay (actions): ' + ', '.join(
+            f'{source}/{delay}' for source,delay in diagnostics)
+    return dict(preview=result,notice=notice)
 
 
 def main(opts):

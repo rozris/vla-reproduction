@@ -1,0 +1,16 @@
+{
+  "preset": "custom",
+  "model": ["openvla_oft", "pi05"],
+  "suite": "libero_10",
+  "tasks": "0-9",
+  "trials": "0-4",
+  "policy": "rtt_drop_fifo",
+  "overlap_pct": 50,
+  "gpus": "both",
+  "wait_policy": "strict",
+  "trace": "events",
+  "cases": [
+    {"obs_source": "scratch", "obs_delay_actions": [0, 1, 2, 3]},
+    {"obs_source": "native", "obs_delay_actions": 0}
+  ]
+}

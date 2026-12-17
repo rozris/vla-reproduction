@@ -4,8 +4,8 @@
 
 - [操作早見表](QUICK_JA.md)
 - [入力スキーマ](../examples/vla2/config.schema.json) / [Long](../examples/vla2/long.json) / [対応指定](../examples/vla2/cases.json) / [入力 RTT](../examples/vla2/sync.csv)
-- [受入試験と制約](ACCEPTANCE_JA.md)
-- 旧版は元の入口のまま。旧ファイルの変更は step2_report.py の successes=wins 追加のみ。
+- [初版の受入試験と制約](ACCEPTANCE_JA.md) / [観測診断の計画例](../examples/vla2/observation.json)
+- 旧版は元の入口のまま。共通の容量走査は一時ファイルの消滅に対応し、アクセス拒否などは無視しない。
 
 ## 1. 準備と最初の確認
 
@@ -123,6 +123,30 @@ OFT p50 は初回 0～7。次の開始は offset -1/0/+1 に対し 3/4/5。先�
 - --take all または個数。--order は identity、swap(i,j)、move(i,j)、rotate(n)（正=左）、reverse、perm(2,0,1) を採用列内で適用。--scope first/subsequent/all。カンマ入り式はシェルで引用。可変長候補の一つでも無効なら開始前に拒否。--ops は順序付き take/order/scope オブジェクト配列。
 - 設定は既定 < preset < --config < CLI。--cases は個別の対応指定、通常の列挙は直積。--order-mode shuffle --seed 7 で同期先行を保ったシャッフル。レシピ保存は ~/.config/vla2/recipes または VLA_RECIPE_DIR、同名上書き不可。保存後に名前を変更しても凍結済み計画は変わらない。
 
+### 4.1 観測経路・観測遅延の診断（系統②）
+
+**探索専用。原論文の観測仕様や再現標準を決める設定ではない。** 先に同じ policy、L、校正、初期状態、seed、待機条件で比較する。変更するのは推論入力の境界だけ。Action の値はモデルが新しい入力に反応すれば変わるし、実測 RTT に依存する skip も変動し得る。時刻・キューの制御則は変えない。
+
+~~~bash ci
+"$V" preview --model pi05 --policy rtt_drop_fifo --overlap-pct 50 \
+  --rtt-ms 95.107 --obs-source scratch,native --obs-delay-actions 0,1,2,3 --wait-policy strict
+"$V" plan --policy rtt_drop_fifo,tail_b --overlap-pct 50 --obs-source scratch,native \
+  --obs-delay-actions 0 --wait-policy strict --dry-run
+"$V" plan --policy rtt_drop_fifo --overlap-pct 50 --obs-source scratch \
+  --obs-delay-actions 0,1,2,3 --wait-policy strict --dry-run
+"$V" plan --config "$E/observation.json" --out "$D-obs"
+"$V" smoke --plan "$D-obs" --load serial,dual --dry-run
+"$V" run --plan "$D-obs" --dry-run
+"$V" report --plan "$D-obs"
+~~~
+
+- 上から、プレビュー、経路比較 A（500件）、遅延比較 B（500件）、[重複を避けた単一方式の対応指定](../examples/vla2/observation.json)（600件）。件数は2モデル・各10タスク×5試行、新規 sync_k 校正100件込み。最後の計画は rtt_drop_fifo の scratch×0/1/2/3 と native×0 で、tail_b は含まない。既存の同一構成・検証済み校正を --rtt-file で明示する場合は順に400/400/500件。プレビューの数値は仮置きであり封印済み R ではない。
+- --obs-source は scratch（既定、複製データで再計算）または native（安定化最後と各 env.step の返却値）。--obs-delay-actions は0～10の整数。カンマ列または JSON 配列は初出順に重複を除いて、レシピごとに直積展開。cases 行は指定したキーだけ上書き。sync_k は常に scratch/0。同期単独への非既定指定はエラー。
+- 既定の scratch/0 は無指定と同じ Condition ID・UID・探索判定・遅延取得を維持。非既定は exploratory=true。明示しなければ非既定の待機は record なので比較では --wait-policy strict を全条件へ指定する。別コミットの既存キャンペーンは再開しない。新 checkout と未使用の出力先で doctor、Smoke、実行、監査の順を守る。
+- 境界番号 n は完了 Action 数。要求時 n_sub に対し観測は max(0,n_sub−d)。境界0を warmup 2回で共有し、評価ログに混ぜない。非既定だけ attempts/<id>/observation.json に全 submit（終端後 drain 分も含む）の rid・要求境界・参照境界・実効遅延・クランプを記録。evidence.json で SHA-256 を固定し、監査時に再計算する。履歴は最大 d+1 境界。summary/events/full いずれも同じ証跡を持つ。
+- trials/tasks/summary/groups の mean_age_p_ns は (n−n_sub)×F、mean_effective_age_p_ns は (n−max(0,n_sub−d))×F の Action 平均。native_sensor_phase_ms は native で −2 ms、scratch で0。これは robosuite 1.4.1 の位相仮説であり、各画像の実測時刻ではない。mean_phase_adjusted_age_p_ns だけに位相推定を反映（native は +2 ms）。成功限定の要約とは別に trials で有効失敗も確認できる。scratch の遅延ありでは全境界を描画するため、実時間 W・消費電力への追加負荷をセンサ遅延の効果と混同しない。
+- comparisons/pairs の left/right に経路と遅延を出力。同じ L の経路・遅延差はペア比較し、異なる観測設定どうしの p10−p50 差は出さない。1スイート・モデル内で32条件を超える大きな直積の同一方式比較は --compare rtt_drop_fifo,rtt_drop_fifo のように明示する。
+
 ## 5. 校正、延長、監査
 
 ~~~bash ci
@@ -147,7 +171,7 @@ C_target=R×1.5/L、L=ceil(Kp/100)。2ms刻み切上げ。--multiplier、--contr
 
 ~~~bash
 python3 -B experiments/aligned-tail-rtt/vla2/readme_ci.py
-(cd experiments/aligned-tail-rtt && python3 -B -m unittest -v test_vla2 test_vla2_runtime test_vla2_campaign)
+(cd experiments/aligned-tail-rtt && python3 -B -m unittest -v test_vla2 test_vla2_runtime test_vla2_campaign test_vla2_observation)
 ~~~
 
 README の ci 指定ブロックはスクリプトが一時 HOME で直接トークン化し、実測命令に必ず --dry-run を追加。校正前 keep と未準備 doctor の明示的な拒否も確認する。本番測定に置き換える経路はない。

@@ -21,4 +21,6 @@ jobs:
       - run: python -m pip install numpy==1.26.4 pillow==10.4.0 websockets==15.0.1
       - working-directory: experiments/aligned-tail-rtt
         run: python -B -m unittest -v test_vla2 test_vla2_runtime test_vla2_campaign
+      - working-directory: experiments/aligned-tail-rtt
+        run: python -B -m unittest -v test_vla2_observation
       - run: python -B experiments/aligned-tail-rtt/vla2/readme_ci.py

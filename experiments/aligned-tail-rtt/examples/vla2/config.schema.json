@@ -337,9 +337,63 @@
           },
           "budget": {
             "$ref": "#/properties/budget"
+          },
+          "obs_source": {
+            "$ref": "#/properties/obs_source"
+          },
+          "obs_delay_actions": {
+            "$ref": "#/properties/obs_delay_actions"
           }
         }
       }
+    },
+    "obs_source": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^\\s*(?:scratch|native)(?:\\s*,\\s*(?:scratch|native))*\\s*$"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "scratch",
+              "native"
+            ]
+          }
+        }
+      ]
+    },
+    "obs_delay_actions": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^\\s*\\+?0*(?:[0-9]|10)(?:\\s*,\\s*\\+?0*(?:[0-9]|10))*\\s*$"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10
+              },
+              {
+                "type": "string",
+                "pattern": "^\\s*\\+?0*(?:[0-9]|10)\\s*$"
+              }
+            ]
+          }
+        }
+      ]
     }
   },
   "allOf": [

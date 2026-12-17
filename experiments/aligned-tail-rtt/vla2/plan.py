@@ -1,6 +1,7 @@
 """Pure planning: freeze recipes and trial identities before loading any model."""
 from collections import Counter
 from fractions import Fraction
+from itertools import product
 from pathlib import Path
 import random
 
@@ -8,6 +9,7 @@ from .base import (ALL_SUITES, K, STATES, VERSION, check, checked, csvlist, dec,
                    digest, ids, independent_seed, integer, locked, new_root, parse_json,
                    pins, publish, revision, sha)
 from .dispatch import topology
+from .observation import DEFAULT as DEFAULT_OBSERVATION
 from .recipes import DEFAULT, RECIPES, expand, read_recipe
 from .timing import levels, resolve, sources
 
@@ -28,9 +30,9 @@ LEVEL_KEYS = ('overlap_pct','lead_actions','all_leads')
 SOURCE_KEYS = ('rtt_ms','rtt_file','rtt_table','rtt_source','control_ms')
 CONFIG_KEYS = set(COMMON) | set(DEFAULT) | set(TOPO_KEYS+LEVEL_KEYS+SOURCE_KEYS) | {
     'preset','platform','multiplier','physics_ms','physics_round','quantize','wait_policy',
-    'budget','assets','cases','energy_interval_ms','bytes_per_trial'}
+    'budget','assets','cases','energy_interval_ms','bytes_per_trial','obs_source','obs_delay_actions'}
 ROW_KEYS = set(DEFAULT) | set(LEVEL_KEYS) | {'policy','suite','model','physics_ms','physics_round',
-             'multiplier','quantize','wait_policy','budget'}
+             'multiplier','quantize','wait_policy','budget','obs_source','obs_delay_actions'}
 LONG = {'50':'B', '10':'C', '25':'D'}
 
 
@@ -75,6 +77,7 @@ def normalize(settings):
     cfg['seed'] = integer(cfg['seed'], 0, 2**32-1)
     if 'all_leads' in cfg:
         check(cfg['all_leads'] is True, 'all_leads must be true or omitted')
+    observation_axes(cfg)  # Reject invalid global values even if every case overrides them.
     return cfg, dict(preset=preset, file=config, cli=explicit)
 
 
@@ -85,33 +88,52 @@ def ids_for(cfg):
     return mids, suites
 
 
+def observation_axes(cfg):
+    sources = dict.fromkeys(csvlist(cfg.get('obs_source', 'scratch')))
+    check(set(sources) <= {'scratch', 'native'}, 'invalid obs_source')
+    delays = dict.fromkeys(integer(x, 0, 10) for x in csvlist(cfg.get('obs_delay_actions', 0)))
+    return list(product(sources, delays))
+
+
 def shape(cfg, model, suite, name, p, l, custom):
     k = K[model]
-    budget = integer(cfg.get('budget',ALL_SUITES[suite]), 1)
+    budget = integer(cfg.get('budget', ALL_SUITES[suite]), 1)
     sync = not l
-    altered = (bool(set(cfg).intersection(set(DEFAULT)|{'control_ms','physics_ms','multiplier',
-               'physics_round','quantize','budget','lead_actions','all_leads'})) or name not in RECIPES)
-    wait = cfg.get('wait_policy', 'strict' if cfg['preset'] in ('paper-grid','long-pilot')
-                   and not altered and p in ('0','10','25','50') else 'record')
-    check(wait in ('record','strict'), 'unknown wait policy')
+    axes = [DEFAULT_OBSERVATION] if sync else observation_axes(cfg)
+    modified = (bool(set(cfg).intersection(set(DEFAULT)|{'control_ms','physics_ms','multiplier',
+                'physics_round','quantize','budget','lead_actions','all_leads'})) or name not in RECIPES)
     for r, candidates, opts in expand(name, custom, {} if sync else cfg, k, l):
-        fixed = '50' if sync else cfg.get('control_ms',r.get('fixed_ms'))
+        fixed = '50' if sync else cfg.get('control_ms', r.get('fixed_ms'))
         if fixed is not None:
             fixed = decimal(dec(fixed))
-        clock = '50' if sync else str(cfg.get('physics_ms',r.get('physics_ms','50')))
-        quantize = cfg.get('quantize','ceil')
-        multiplier = decimal(dec(cfg.get('multiplier','1.5')))
-        scientific = dict(suite=suite, model=model, K=k, L=l, T=l+r["trigger_offset"],
-                          budget=budget, recipe=r, wait_policy=wait, fixed_ms=fixed, physics_ms=clock,
-                          quantize=quantize, multiplier=multiplier,
-                          physics_round=cfg.get('physics_round','error'))
-        cid = digest(scientific)[:24]
-        yield dict(scientific, condition=cid, group=suite+'/'+model,
-                   stage=(LONG.get(p,'B') if cfg['preset']=='long-pilot' else 'all'),
-                   requested_pct=[p], effective_pct=decimal(Fraction(100*l,k)), policy=name,
-                   aliases=[name], candidate_indices=candidates, modifications=opts,
-                   exploratory=bool(altered or p not in ('0','10','25','50') or
-                                    any(seq!=sorted(seq) for seq in candidates)))
+        clock = '50' if sync else str(cfg.get('physics_ms', r.get('physics_ms','50')))
+        quantize = cfg.get('quantize', 'ceil')
+        multiplier = decimal(dec(cfg.get('multiplier', '1.5')))
+        for source, delay in axes:
+            diagnostic = (source, delay) != DEFAULT_OBSERVATION
+            altered = modified or diagnostic
+            wait = cfg.get('wait_policy', 'strict' if cfg['preset'] in ('paper-grid','long-pilot')
+                           and not altered and p in ('0','10','25','50') else 'record')
+            check(wait in ('record','strict'), 'unknown wait policy')
+            scientific = dict(suite=suite, model=model, K=k, L=l, T=l+r["trigger_offset"],
+                              budget=budget, recipe=r, wait_policy=wait, fixed_ms=fixed, physics_ms=clock,
+                              quantize=quantize, multiplier=multiplier,
+                              physics_round=cfg.get('physics_round','error'))
+            # Never put defaults in the digest: every prior scratch/0 UID must stay stable.
+            if source != 'scratch':
+                scientific['obs_source'] = source
+            if delay:
+                scientific['obs_delay_actions'] = delay
+            cid = digest(scientific)[:24]
+            record = dict(scientific, condition=cid, group=suite+'/'+model,
+                       stage=(LONG.get(p,'B') if cfg['preset']=='long-pilot' else 'all'),
+                       requested_pct=[p], effective_pct=decimal(Fraction(100*l,k)), policy=name,
+                       aliases=[name], candidate_indices=candidates, modifications=opts,
+                       exploratory=bool(altered or p not in ('0','10','25','50') or
+                                        any(seq!=sorted(seq) for seq in candidates)))
+            if diagnostic:
+                record.update(obs_source=source, obs_delay_actions=delay)
+            yield record
 
 
 def make(settings, *, recipes=None, frozen_sources=None, preview=False):
@@ -131,7 +153,9 @@ def make(settings, *, recipes=None, frozen_sources=None, preview=False):
                         frozen[name] = read_recipe(name)
                     base = frozen.get(name,{}).get('base',name)
                     if base == 'sync_k':
-                        if len(csvlist(row["policy"])) == 1:
+                        if len(set(csvlist(row["policy"]))) == 1:
+                            check(observation_axes(row) == [DEFAULT_OBSERVATION],
+                                  'sync_k requires obs_source=scratch and obs_delay_actions=0')
                             check(not set(DEFAULT).intersection(row) and
                                   str(row.get('overlap_pct','0')) == '0' and
                                   not {'all_leads','lead_actions'}.intersection(row),
