@@ -12,3 +12,7 @@ h100-runs/
 # Local links and verified settings for the slim H100 runtime
 /LIBERO
 /.slim-runtime/
+
+# Local auto-loop runtime state, worktrees, logs, and daily reports
+/.auto-loop-state/
+

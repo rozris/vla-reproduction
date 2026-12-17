@@ -1,0 +1,78 @@
+{
+  "state_dir": ".auto-loop-state",
+  "git": {
+    "remote": "origin",
+    "branch": "slim/experiment-cli-v2",
+    "checkout_mode": "worktree",
+    "fetch": true,
+    "symlink_paths": [
+      "LIBERO",
+      ".slim-runtime"
+    ]
+  },
+  "experiment": {
+    "name": "local_4070s_spatial_smoke",
+    "workdir_rel": "openvla-oft",
+    "preflight_commands": [
+      [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "beyond_eval/tests",
+        "-v"
+      ]
+    ],
+    "command": [
+      "{python}",
+      "-m",
+      "beyond_eval.run_benchmark",
+      "--mode",
+      "sync",
+      "--timeline",
+      "virtual_event",
+      "--env-step-ms",
+      "2",
+      "--step-budget",
+      "env",
+      "--max-steps",
+      "75000",
+      "--num-tasks",
+      "2",
+      "--trials",
+      "2",
+      "--output-dir",
+      "{output_dir}",
+      "--no-save-video"
+    ],
+    "env": {
+      "PYTHONUNBUFFERED": "1",
+      "MUJOCO_GL": "egl"
+    },
+    "timeout_sec": 7200,
+    "preflight_timeout_sec": 600,
+    "output_dir_template": "{run_dir}/outputs",
+    "require_gpu_idle_vram_mb": 1500,
+    "wait_vram_timeout_sec": 60
+  },
+  "llm": {
+    "enabled": true,
+    "api_base": "http://localhost:11434/v1",
+    "ollama_base": "http://localhost:11434",
+    "model": "qwen2.5-coder:14b",
+    "api_key_env": "AUTO_LOOP_LLM_API_KEY",
+    "temperature": 0.2,
+    "max_tokens": 2048,
+    "timeout_sec": 300,
+    "unload_before_experiment": true,
+    "unload_after_report": true,
+    "keep_alive": "0"
+  },
+  "report": {
+    "direction_file": ".auto-loop-state/DIRECTION.md",
+    "max_history_runs": 10,
+    "log_tail_lines": 80,
+    "webhook_url_env": "AUTO_LOOP_WEBHOOK_URL"
+  }
+}
