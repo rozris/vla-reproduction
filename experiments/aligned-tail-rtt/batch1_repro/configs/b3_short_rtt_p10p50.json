@@ -1,0 +1,15 @@
+{
+  "preset": "custom",
+  "suite": "libero_spatial,libero_goal,libero_object",
+  "model": "openvla_oft,pi05",
+  "policy": "rtt_drop_fifo",
+  "overlap_pct": "10,50",
+  "tasks": "0-9",
+  "trials": "0-4",
+  "physics_ms": "50",
+  "wait_policy": "record",
+  "metrics": "timing,actions,energy",
+  "trace": "events",
+  "seed": "7",
+  "order_mode": "fixed"
+}
