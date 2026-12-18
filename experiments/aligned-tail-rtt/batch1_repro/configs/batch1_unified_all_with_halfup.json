@@ -1,0 +1,30 @@
+{
+  "preset": "custom",
+  "model": "openvla_oft,pi05",
+  "tasks": "0-9",
+  "trials": "0-4",
+  "physics_ms": "50",
+  "wait_policy": "record",
+  "metrics": "timing,actions,energy",
+  "trace": "events",
+  "seed": "7",
+  "order_mode": "fixed",
+  "cases": [
+    {
+      "suite": "libero_spatial,libero_goal,libero_object",
+      "policy": "rtt_drop_fifo,tail_b",
+      "overlap_pct": "25"
+    },
+    {
+      "suite": "libero_spatial,libero_goal,libero_object",
+      "policy": "rtt_drop_fifo",
+      "overlap_pct": "10,50"
+    },
+    {
+      "suite": "libero_10",
+      "policy": "rtt_drop_fifo",
+      "round": "floor,half_up,ceil",
+      "overlap_pct": "10,50"
+    }
+  ]
+}

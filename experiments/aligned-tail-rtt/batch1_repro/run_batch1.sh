@@ -17,6 +17,8 @@ LONG_CAL_RUN="${VLA_LONG_CAL_RUN:-$RUNS/obs-step2-2ad0cb1-1300}"
 
 # Fixed, unique write-once campaign directories for Batch 1
 DIR_A0="$RUNS/obs-step2-2ad0cb1-1300"
+DIR_ALL="$RUNS/batch1-unified-all-2000"
+DIR_ALL_FULL="$RUNS/batch1-unified-all-2200"
 DIR_B2="$RUNS/batch1-b2-short-p25-900"
 DIR_B1="$RUNS/batch1-b1-long-round-400"
 DIR_B1_FULL="$RUNS/batch1-b1-long-round-600"
@@ -26,14 +28,16 @@ DIR_C2_CTRL="$RUNS/batch1-c2-long-h100ctrl-60"
 
 dir_for() {
   case "$1" in
-    a0)      echo "$DIR_A0" ;;
-    b2)      echo "$DIR_B2" ;;
-    b1)      echo "$DIR_B1" ;;
-    b1-full) echo "$DIR_B1_FULL" ;;
-    b3)      echo "$DIR_B3" ;;
-    c2)      echo "$DIR_C2" ;;
-    c2-ctrl) echo "$DIR_C2_CTRL" ;;
-    *) echo "Unknown target: $1 (use a0|b2|b1|b1-full|b3|c2|c2-ctrl)" >&2; exit 2 ;;
+    a0)       echo "$DIR_A0" ;;
+    all)      echo "$DIR_ALL" ;;
+    all-full) echo "$DIR_ALL_FULL" ;;
+    b2)       echo "$DIR_B2" ;;
+    b1)       echo "$DIR_B1" ;;
+    b1-full)  echo "$DIR_B1_FULL" ;;
+    b3)       echo "$DIR_B3" ;;
+    c2)       echo "$DIR_C2" ;;
+    c2-ctrl)  echo "$DIR_C2_CTRL" ;;
+    *) echo "Unknown target: $1 (use a0|all|all-full|b2|b1|b1-full|b3|c2|c2-ctrl)" >&2; exit 2 ;;
   esac
 }
 
@@ -67,6 +71,20 @@ case "$cmd" in
     "$VLA" export --plan "$DIR_A0" --out "$out"
     (cd "$RUNS" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256")
     ls -lh "$out" "$out.sha256"
+    ;;
+
+  plan-all)
+    "$VLA" plan \
+      --config "$CFG_DIR/batch1_unified_all.json" \
+      --assets "$ASSETS" \
+      --out "$DIR_ALL" "$@"
+    ;;
+
+  plan-all-full)
+    "$VLA" plan \
+      --config "$CFG_DIR/batch1_unified_all_with_halfup.json" \
+      --assets "$ASSETS" \
+      --out "$DIR_ALL_FULL" "$@"
     ;;
 
   plan-b2)
@@ -120,24 +138,24 @@ case "$cmd" in
     ;;
 
   smoke)
-    target="${1:?Specify target: b2|b1|b1-full|b3|c2|c2-ctrl}"
+    target="${1:?Specify target: all|all-full|b2|b1|b1-full|b3|c2|c2-ctrl}"
     shift
     "$VLA" smoke --plan "$(dir_for "$target")" "$@"
     ;;
 
   run)
-    target="${1:?Specify target: b2|b1|b1-full|b3|c2|c2-ctrl}"
+    target="${1:?Specify target: all|all-full|b2|b1|b1-full|b3|c2|c2-ctrl}"
     shift
     "$VLA" run --plan "$(dir_for "$target")" "$@"
     ;;
 
   status)
-    target="${1:?Specify target: a0|b2|b1|b1-full|b3|c2|c2-ctrl}"
+    target="${1:?Specify target: a0|all|all-full|b2|b1|b1-full|b3|c2|c2-ctrl}"
     "$VLA" status --plan "$(dir_for "$target")"
     ;;
 
   export)
-    target="${1:?Specify target: a0|b2|b1|b1-full|b3|c2|c2-ctrl}"
+    target="${1:?Specify target: a0|all|all-full|b2|b1|b1-full|b3|c2|c2-ctrl}"
     d="$(dir_for "$target")"
     "$VLA" audit --plan "$d" --require-complete
     out="$RUNS/$(basename "$d")-report.tar.gz"
@@ -155,7 +173,11 @@ Stage 1 (A0):
   a0-status               Check obs-step2-2ad0cb1-1300 coverage
   a0-export               Audit & export obs-step2-2ad0cb1-1300-report.tar.gz + sha256
 
-Stage 2 (Batch 1 Plans — write-once, with automatic upstream audit gates):
+Stage 2 (Unified Batch 1 Plans — single smoke + single run, vla2 unmodified):
+  plan-all                Unified B2(600) + B3(600) + B1 floor/ceil(400) + auto sync(400) = 2,000
+  plan-all-full           Same as plan-all plus Long 10/50% half_up with energy = 2,200
+
+Stage 2 (Individual Plans — optional):
   plan-b2                 Short 3 suites x 25% (rtt_drop_fifo, tail_b) + auto sync (900)
   plan-b1                 Long 10/50% (floor, ceil) reusing Long resolved.json (400)
   plan-b1-full            Long 10/50% (floor, half_up, ceil) reusing Long resolved.json (600)
@@ -164,8 +186,8 @@ Stage 2 (Batch 1 Plans — write-once, with automatic upstream audit gates):
   plan-c2-ctrl            Optional Long tasks 0,6 x 10/25/50% H100 period energy control (60)
 
 Execution & Retrieval (separate interactive approvals per campaign):
-  smoke <target>          Run smoke gate (e.g. smoke b2)
-  run <target> [--resume] Run main campaign (e.g. run b2)
+  smoke <target>          Run smoke gate (e.g. smoke all --load serial,dual)
+  run <target> [--resume] Run main campaign (e.g. run all)
   status <target>         Read-only coverage check
   export <target>         Audit --require-complete, export report.tar.gz + sha256
 USAGE
